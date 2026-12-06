@@ -114,10 +114,11 @@ label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 5px
 .chip:hover { border-color: var(--accent); }
 
 /* Agent status bar: live per-agent request/response state (hidden by default) */
-.agent-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 7px 16px; border-bottom: 1px solid var(--border); background: var(--panel-2); }
-.agent-bar .spacer { flex: 1; }
-.agent-chips { display: flex; gap: 6px; flex-wrap: wrap; }
-.agent-chip { font-size: 11px; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--muted); white-space: nowrap; }
+.agent-bar { display: flex; align-items: flex-start; gap: 8px; padding: 4px 10px; border-bottom: 1px solid var(--border); background: var(--panel-2); }
+.agent-bar-title { font-size: 11px; line-height: 20px; flex: none; }
+.agent-bar-close { flex: none; padding: 0 4px; line-height: 20px; }
+.agent-chips { display: flex; gap: 4px; flex-wrap: wrap; flex: 1 1 0; min-width: 0; font-size: 11px; line-height: 20px; }
+.agent-chip { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--muted); white-space: nowrap; }
 .agent-chip.waiting { color: var(--accent); border-color: var(--accent); }
 .agent-chip.ok { color: #4ade80; border-color: #4ade80; }
 .agent-chip.error { color: var(--danger); border-color: var(--danger); }
@@ -478,3 +479,14 @@ table.vars.rel td { padding: 2px 6px; white-space: nowrap; }
 .card-presence label.inline { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
 .card-presence input[type=checkbox] { width: auto; }
 .card-presence select { width: auto; padding: 6px 8px; }
+
+/* The Present bar's title carries its help link. */
+.present-title { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+
+/* Save bars stay in view while you scroll (inside a dialog, a sheet section or a settings page). */
+.save-bar { position: sticky; bottom: 0; z-index: 4; background: var(--panel); border-top: 1px solid var(--border);
+  padding: 8px 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+/* A dialog scrolls inside its 18px padding: sit flush with its bottom edge. */
+.modal .save-bar { bottom: -18px; padding-bottom: 12px; }
+.modal > .save-bar { margin: 0 -18px -18px; padding: 10px 18px 14px; }
+.scroll .container > .save-bar { background: var(--bg); padding: 10px 0; }

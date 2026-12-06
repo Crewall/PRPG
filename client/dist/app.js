@@ -223,10 +223,9 @@ async function renderPlay(storyId) {
   const agentStatus = new Map(); // role -> { attempt, status: 'waiting' | 'ok' | 'error' }
   const agentChips = h('div', { class: 'agent-chips' });
   const agentBar = h('div', { class: 'agent-bar gone' },
-    h('span', { class: 'sub' }, 'Agents'),
+    h('span', { class: 'sub agent-bar-title' }, 'Agents'),
     agentChips,
-    h('span', { class: 'spacer' }),
-    h('button', { class: 'link', title: 'Hide the agent bar', onclick: () => toggleAgentBar(false) }, '✕'));
+    h('button', { class: 'link agent-bar-close', title: 'Hide the agent bar', onclick: () => toggleAgentBar(false) }, '✕'));
   const agentBarBtn = h('button', { class: 'ghost small' }, '📊 Agents');
   agentBarBtn.addEventListener('click', () => toggleAgentBar(agentBar.classList.contains('gone')));
   function toggleAgentBar(show) {
@@ -237,7 +236,10 @@ async function renderPlay(storyId) {
   function renderAgentBar() {
     const extra = [...agentStatus.keys()].filter((r) => !AGENT_BAR_ROLES.includes(r));
     let anyWaiting = false;
-    agentChips.replaceChildren(...[...AGENT_BAR_ROLES, ...extra].map((role) => {
+    // Compact: only the agents that ran this round (the rest would all read "none").
+    const shown = [...AGENT_BAR_ROLES, ...extra].filter((r) => agentStatus.has(r));
+    if (!shown.length) agentChips.replaceChildren(h('span', { class: 'sub' }, 'idle: nothing has run since your last message'));
+    else agentChips.replaceChildren(...shown.map((role) => {
       const s = agentStatus.get(role);
       const label = ROLE_LABELS[role] || role;
       let txt = 'none', cls = 'none';
@@ -441,7 +443,7 @@ async function renderPlay(storyId) {
   });
   const panelBtn = h('button', { class: 'ghost small', onclick: () => drawer.classList.toggle('open') }, '☰');
   const npcChips = h('div', { class: 'npc-chips' });
-  const sceneHeader = h('div', { class: 'scene-header' }, h('span', { class: 'sub' }, 'Present:'), npcChips);
+  const sceneHeader = h('div', { class: 'scene-header' }, h('span', { class: 'sub present-title' }, 'Present:', story.settings?.engine === 'minds' ? helpLink('cast-bar') : null), npcChips);
 
   app.replaceChildren(
     topbar(sceneLabel, newSceneBtn, optsBtn, debugBtn, agentBarBtn, panelBtn, h('span', { class: 'row' }, wsDot)),
@@ -534,7 +536,6 @@ async function renderPlay(storyId) {
           : [h('span', { class: 'sub' }, 'nobody else here yet')]),
         h('span', { class: 'spacer' }),
         h('button', { class: `chip adv${advanced ? ' on' : ''}`, title: 'Advanced mode: see and edit everything (spoilers)', onclick: () => setAdvanced(!advanced) }, advanced ? '🔍 Advanced: on' : '🔍 Advanced'),
-        helpLink('advanced'),
       );
       return;
     }
@@ -1946,7 +1947,7 @@ async function renderSettings() {
     h('div', { class: 'scroll' }, h('div', { class: 'container' },
       h('h2', {}, 'Settings'),
       host, perfCard,
-      h('div', { class: 'row save-row', style: 'margin:4px 0 16px; gap:12px' }, saveBtn, status),
+      h('div', { class: 'save-bar save-row', style: 'margin:4px 0 16px' }, saveBtn, status),
       promptCard,
     )),
   );
@@ -2002,7 +2003,7 @@ async function renderPromptEditor(name) {
       h('h2', {}, 'Prompt: ' + name),
       h('div', { class: 'sub', style: 'margin-bottom:8px' }, 'Placeholders like {{genre}} are filled by the engine — leave them intact.'),
       ta, preview,
-      h('div', { class: 'row', style: 'margin-top:12px; gap:12px' }, saveBtn, resetBtn, previewBtn, status),
+      h('div', { class: 'save-bar', style: 'margin-top:12px' }, saveBtn, resetBtn, previewBtn, status),
     )),
   );
 }
@@ -2041,7 +2042,7 @@ async function renderSeedsEditor() {
       h('h2', {}, 'Story-beginning randomizer'),
       h('div', { class: 'sub', style: 'margin-bottom:8px' }, 'One seed phrase per line. The engine rolls 5 at random and a model weaves them into a premise. Blank lines are ignored; leave empty and reset to use the built-in list.'),
       ta,
-      h('div', { class: 'row', style: 'margin-top:12px; gap:12px' }, saveBtn, resetBtn, status),
+      h('div', { class: 'save-bar', style: 'margin-top:12px' }, saveBtn, resetBtn, status),
     )),
   );
   setCount();
@@ -2094,7 +2095,7 @@ async function renderStyleEditor() {
       h('h3', {}, 'Default tone'),
       h('div', { class: 'sub', style: 'margin-bottom:6px' }, 'The narrator voice ({{tone}}) for new stories. Each story can override this in its Story options. Built-in default: ' + data.toneDefault),
       toneIn,
-      h('div', { class: 'row', style: 'margin-top:14px; gap:12px' }, saveBtn, resetBtn, status),
+      h('div', { class: 'save-bar', style: 'margin-top:14px' }, saveBtn, resetBtn, status),
     )),
   );
 }
