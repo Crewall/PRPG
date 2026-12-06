@@ -165,7 +165,7 @@ export async function openSheetEditor(ctx, objectId) {
       h('span', { class: 'hint' }, 'From this character\'s side. A tie also means both know each other\'s name.')),
     row('State', stateIn, 'One sentence: how they feel or are right now.'),
     adv && !c.isPlayer ? row('Model tier', tierSel, 'Override the tier this character\'s mind runs on.') : null,
-    h('div', { class: 'row' }, save, saved), err,
+    h('div', { class: 'save-bar' }, save, saved, err),
   ];
 
   // Values: one editor per variable this holder has.
@@ -185,7 +185,7 @@ export async function openSheetEditor(ctx, objectId) {
   const valuesBox = adv && valueRows.length
     ? h('details', { open: true }, h('summary', {}, 'Variables ', helpLink('variables')),
         h('table', { class: 'vars edit' }, ...valueRows.map(({ v, el }) => h('tr', {}, h('td', { class: 'sub' }, v.label), h('td', {}, el), h('td', { class: `vis ${v.visibility}` }, v.visibility)))),
-        h('div', { class: 'row' }, h('button', { onclick: async () => {
+        h('div', { class: 'save-bar' }, h('button', { class: 'primary', onclick: async () => {
           valuesErr.textContent = '';
           const changes = valueRows.filter(({ v, read }) => JSON.stringify(read()) !== JSON.stringify(v.value)).map(({ v, read }) => ({ holder: c.objectId, key: v.key, op: 'set', value: read() }));
           if (!changes.length) { valuesErr.textContent = 'Nothing changed.'; return; }
@@ -195,7 +195,7 @@ export async function openSheetEditor(ctx, objectId) {
             valuesErr.textContent = bad.length ? bad.map((o) => `${o.key}: ${o.result}${o.reason ? ` (${o.reason})` : ''}`).join(' · ') : 'Saved.';
             ctx.refresh();
           } catch (e) { valuesErr.textContent = e.message; }
-        } }, 'Save values')), valuesErr)
+        } }, 'Save values'), valuesErr))
     : null;
 
   // Toward others: relation variables, one row per person met (docs/11 §4.9).
@@ -222,7 +222,7 @@ export async function openSheetEditor(ctx, objectId) {
         h('tr', {}, h('th', {}, ''), ...cols.map(([, label]) => h('th', { class: 'sub' }, label))),
         ...rels.map((r) => h('tr', {}, h('td', {}, h('b', {}, r.name), h('span', { class: 'sub' }, ` #${r.handle}`)),
           ...cols.map(([key]) => { const v = r.values.find((x) => x.key === key); return h('td', {}, v ? editor(v) : h('span', { class: 'sub' }, '—')); }))))),
-      h('div', { class: 'row' }, h('button', { onclick: async () => {
+      h('div', { class: 'save-bar' }, h('button', { class: 'primary', onclick: async () => {
         relErr.textContent = '';
         const changes = cells.filter(({ v, read }) => JSON.stringify(read()) !== JSON.stringify(v.value)).map(({ v, read }) => ({ holder: v.holder, key: v.key, op: 'set', value: read() }));
         if (!changes.length) { relErr.textContent = 'Nothing changed.'; return; }
@@ -232,7 +232,7 @@ export async function openSheetEditor(ctx, objectId) {
           relErr.textContent = bad.length ? bad.map((o) => `${o.key}: ${o.result}${o.reason ? ` (${o.reason})` : ''}`).join(' · ') : 'Saved.';
           ctx.refresh();
         } catch (e) { relErr.textContent = e.message; }
-      } }, 'Save')), relErr);
+      } }, 'Save'), relErr));
   }
 
   // The mind: agenda, opinions and feelings by person, notes, faded (docs/11 §5.10). The player character has none.
@@ -702,7 +702,7 @@ export async function openScenarioEditor(ctx) {
     groups,
     h('details', {}, h('summary', { class: 'sub' }, 'Preview: how the AIs will read it'), preview),
     err,
-    h('div', { class: 'row', style: 'gap:8px; justify-content:flex-end' }, saved,
+    h('div', { class: 'save-bar', style: 'justify-content:flex-end' }, saved,
       h('button', { class: 'primary', onclick: async () => {
         err.textContent = ''; saved.textContent = '';
         try { await api.put(`/api/stories/${ctx.storyId}/variables/defs`, { defs: clean() }); saved.textContent = 'Saved.'; ctx.refresh(); setTimeout(() => m.close(), 400); } catch (e) { err.textContent = e.message; problems = e.message; markProblems(); }
