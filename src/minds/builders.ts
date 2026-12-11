@@ -9,7 +9,7 @@ import { estimateTokens } from '../util/tokens.ts';
 import { VERBOSITY_STYLE } from '../orchestrator/contextBuilder.ts';
 import { STATE_KEY, appliesTo, canSee, holdsRelation, relationHolder, relationParts, renderRange, renderValue } from './variables.ts';
 import type { HolderInfo, VariableDef, Viewer } from './variables.ts';
-import { EXPECTATION_SHOWN, NARRATOR_SEES, alwaysOn, selectRecall, tagsMentioned, thoughtHandle } from './thoughts.ts';
+import { NARRATOR_SEES, alwaysOn, selectRecall, tagsMentioned, thoughtHandle } from './thoughts.ts';
 import { clampWords } from './text.ts';
 import { knowsName, knownNames, namesOn } from './names.ts';
 import { tieLines, tieSummary } from './ties.ts';
@@ -17,7 +17,7 @@ import { placesAndThings } from './places.ts';
 import type { Thought } from './thoughts.ts';
 import type { Beat } from './contracts.ts';
 import { mixedBeats } from './contracts.ts';
-import { holdersFor, thoughtLens, valueOf } from './service.ts';
+import { expectationSettings, holdersFor, thoughtLens, valueOf } from './service.ts';
 import type { MindsDeps } from './service.ts';
 
 // Thread builders for the Minds engine (docs/10 §8). Every thread is
@@ -184,7 +184,8 @@ function chooseThoughts(deps: ThreadDeps, storyId: string, owner: string, window
   // Renewed only when something that happened touches it, not because its subject is in the room (docs/11 §5.7).
   const renew = [...recalled, ...cameUp].filter((t) => t.tags.some((g) => happened.has(g)));
   const pinnedTokens = always.filter((t) => t.kind !== 'agenda').reduce((n, t) => n + estimateTokens(lens.render(t)), 0);
-  const expectations = all.filter((t) => t.kind === 'expectation' && (t.confidence ?? 5) >= EXPECTATION_SHOWN).sort((a, b) => a.seq - b.seq);
+  const shownFrom = expectationSettings(deps, storyId).shownFrom;
+  const expectations = all.filter((t) => t.kind === 'expectation' && (t.confidence ?? 5) >= shownFrom).sort((a, b) => a.seq - b.seq);
   return { pinnedNew, recalled, cameUp, renew, expectations, pinnedTokens, vocabulary, render: lens.render };
 }
 
@@ -378,7 +379,7 @@ export function buildCharacterCall(deps: ThreadDeps, input: CharacterCallInput):
   if (recalled.length) parts.push(`You recall:\n${recalled.map(chosen.render).join('\n')}`);
   // What it foresees (docs/11 §5.11): it says in "outcomes" when one came true or didn't.
   if (chosen.expectations.length) {
-    parts.push(`Your expectations (if one came true or plainly didn't, say so in "outcomes"):\n${chosen.expectations.map(chosen.render).join('\n')}`);
+    parts.push(`Your expectations (when something settles one, say how in "outcomes": met, partly, missed or moot; the rest stay open):\n${chosen.expectations.map(chosen.render).join('\n')}`);
   }
   if (chosen.pinnedTokens > (settings?.pinnedTokens ?? 400)) parts.push('Your pinned thoughts are long: unpin or merge some.');
   // Close to where recent text weighs most: who they are (docs/11 §2.7).

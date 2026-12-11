@@ -39,6 +39,15 @@ function route() {
 }
 window.addEventListener('hashchange', route);
 
+// General Settings opened from inside a story (Story options): its pages offer the way back (docs/10 §11).
+const RETURN_KEY = 'prpg.settingsReturn';
+const settingsReturn = () => { try { return sessionStorage.getItem(RETURN_KEY) || ''; } catch { return ''; } };
+const setSettingsReturn = (v) => { try { v ? sessionStorage.setItem(RETURN_KEY, v) : sessionStorage.removeItem(RETURN_KEY); } catch {} };
+function backToStoryBtn() {
+  const back = settingsReturn();
+  return back ? h('button', { class: 'ghost small', onclick: () => { setSettingsReturn(''); location.hash = back; } }, '← Back to the story') : null;
+}
+
 function topbar(...right) {
   return h('div', { class: 'topbar' },
     h('h1', { onclick: () => (location.hash = '/'), style: 'cursor:pointer' }, 'PRPG'),
@@ -50,6 +59,7 @@ function topbar(...right) {
 
 // ---------------- Home ----------------
 async function renderHome() {
+  setSettingsReturn('');
   app.replaceChildren(topbar(), h('div', { class: 'scroll' }, h('div', { class: 'container' }, h('div', { class: 'empty' }, 'Loading…'))));
   let stories = [];
   try { stories = await api.get('/api/stories'); } catch {}
@@ -120,6 +130,7 @@ async function renderHome() {
 
 // ---------------- Play ----------------
 async function renderPlay(storyId) {
+  setSettingsReturn('');
   let story;
   try { story = await api.get(`/api/stories/${storyId}`); } catch { location.hash = '/'; return; }
   let debug = !!(story.settings?.debug?.showThreads);
@@ -353,7 +364,8 @@ async function renderPlay(storyId) {
     const mindsNumIn = (key, label, hint, min, max) => {
       const inp = h('input', { type: 'number', min: String(min), max: String(max), value: String(mset[key] ?? ''), style: 'width:7em' });
       inp.addEventListener('change', async () => {
-        const v = Math.max(min, Math.min(max, Math.round(Number(inp.value)) || mset[key]));
+        const n = Math.round(Number(inp.value));
+        const v = Math.max(min, Math.min(max, inp.value.trim() !== '' && Number.isFinite(n) ? n : mset[key]));
         inp.value = String(v); mset[key] = v;
         await patchSettings({ minds: { ...mset } });
       });
@@ -371,6 +383,16 @@ async function renderPlay(storyId) {
       mindsNumIn('characterVerbosity', 'character verbosity (1–5)', 'How much characters say and do, for every focus: the one with the floor, the ones you speak to, the rest of the room, the background. 3 is the default; 1 halves everything, 5 doubles it.', 1, 5),
       mindsNumIn('fadeRounds', 'thoughts fade: one point per (rounds)', 'A thought also loses one point for every this many rounds it doesn\'t come up, so a long conversation (which barely moves the clock) cools down too.', 1, 200),
       mindsNumIn('fadeHours', 'thoughts fade: one point per (in-story hours)', 'A thought loses one point of importance for every this many in-story hours it doesn\'t come up; at 0 it fades from the character\'s mind (you can restore it on their sheet). Agenda items and thoughts of importance 8–10 never fade.', 1, 720),
+      // Expectations (docs/11 §5.11): every number that tunes them.
+      h('details', { class: 'opt-sub' },
+        h('summary', { class: 'sub' }, 'Expectations ', helpLink('expectations')),
+        mindsNumIn('expectationSoonRounds', '"soon" ones close after (rounds)', 'An expectation the character foresees "soon" closes unresolved after this many rounds the character takes part in (rounds away, asleep or not called, and lines of a direct conversation, don\'t count). The character is told it never found out.', 1, 100),
+        mindsNumIn('expectationTodayRounds', '"today" ones close after (rounds)', 'The same for "today": after this many rounds the character takes part in, or at the next in-story day, whichever comes first. "Later" ones fade by importance like any thought.', 1, 500),
+        mindsNumIn('expectationsMax', 'open expectations per character', 'At most this many open at once; a new one pushes out the least important, oldest one.', 1, 20),
+        mindsNumIn('expectationsShownFrom', 'shown to the character from confidence', 'Each round a character sees its open expectations from this confidence (1–10). 1 shows all of them, guesses included.', 1, 10),
+        mindsNumIn('expectationSurpriseAt', 'a miss is a surprise from confidence', 'A missed expectation held at least this sure (1–10) is a surprise: the character is told it shakes them, and variables with a "surprise" amount move. A hit held at 10 minus this or less surprises too.', 1, 10),
+        mindsNumIn('expectationMetRaise', 'a hit strengthens the view behind it by', 'When an expectation comes true, the thought it came from (its basis) gains this much importance (0–5), within the usual limits.', 0, 5),
+        mindsNumIn('expectationMissDrop', 'a miss weakens the view behind it by', 'When one plainly doesn\'t come true, its basis loses this much importance (0–5), unless the character judged nobody was to blame (a reason they couldn\'t help, or its own doing).', 0, 5)),
       (() => {
         const cb = h('input', { type: 'checkbox' });
         cb.checked = !!mset.nameKnowledge;
@@ -414,7 +436,8 @@ async function renderPlay(storyId) {
 
     const modal = h('div', { class: 'modal-bg', onclick: (e) => { if (e.target.classList.contains('modal-bg')) modal.remove(); } },
       h('div', { class: 'modal' },
-        h('h3', {}, 'Story options'),
+        h('div', { class: 'modal-head' }, h('h3', {}, 'Story options'),
+          h('button', { class: 'small', title: 'Providers, models, tiers, prompts: the settings for every story. A button there brings you back here.', onclick: () => { modal.remove(); setSettingsReturn(`/play/${storyId}`); location.hash = '/settings'; } }, '⚙ General settings')),
         h('div', { class: 'opt-block' }, h('div', { class: 'sub' }, 'Engine ', helpLink('engine')), engineBox, engineHint),
         h('div', { class: 'opt-block' }, h('div', { class: 'sub' }, 'Storyteller verbosity'), vSlider, vLabel),
         h('div', { class: 'opt-block' }, h('div', { class: 'sub' }, 'Narrator tone'), h('div', { class: 'row', style: 'gap:8px' }, toneIn, toneStatus)),
@@ -1988,7 +2011,7 @@ async function renderSettings() {
   });
 
   app.replaceChildren(
-    topbar(h('button', { class: 'ghost small', onclick: () => (location.hash = '/') }, '← Home')),
+    topbar(backToStoryBtn(), h('button', { class: 'ghost small', onclick: () => (location.hash = '/') }, '← Home')),
     h('div', { class: 'scroll' }, h('div', { class: 'container' },
       h('h2', {}, 'Settings'),
       host, perfCard,
@@ -2043,7 +2066,7 @@ async function renderPromptEditor(name) {
   });
 
   app.replaceChildren(
-    topbar(h('button', { class: 'ghost small', onclick: () => (location.hash = '/settings') }, '← Settings')),
+    topbar(backToStoryBtn(), h('button', { class: 'ghost small', onclick: () => (location.hash = '/settings') }, '← Settings')),
     h('div', { class: 'scroll' }, h('div', { class: 'container' },
       h('h2', {}, 'Prompt: ' + name),
       h('div', { class: 'sub', style: 'margin-bottom:8px' }, 'Placeholders like {{genre}} are filled by the engine — leave them intact.'),
@@ -2082,7 +2105,7 @@ async function renderSeedsEditor() {
   });
 
   app.replaceChildren(
-    topbar(h('button', { class: 'ghost small', onclick: () => (location.hash = '/settings') }, '← Settings')),
+    topbar(backToStoryBtn(), h('button', { class: 'ghost small', onclick: () => (location.hash = '/settings') }, '← Settings')),
     h('div', { class: 'scroll' }, h('div', { class: 'container' },
       h('h2', {}, 'Story-beginning randomizer'),
       h('div', { class: 'sub', style: 'margin-bottom:8px' }, 'One seed phrase per line. The engine rolls 5 at random and a model weaves them into a premise. Blank lines are ignored; leave empty and reset to use the built-in list.'),
@@ -2132,7 +2155,7 @@ async function renderStyleEditor() {
   });
 
   app.replaceChildren(
-    topbar(h('button', { class: 'ghost small', onclick: () => (location.hash = '/settings') }, '← Settings')),
+    topbar(backToStoryBtn(), h('button', { class: 'ghost small', onclick: () => (location.hash = '/settings') }, '← Settings')),
     h('div', { class: 'scroll' }, h('div', { class: 'container' },
       h('h2', {}, 'Storyteller style'),
       h('div', { class: 'sub', style: 'margin-bottom:8px' }, 'Reply-length instruction per verbosity step (the slider in Story options picks which one). The storyteller prompt inserts the chosen string as {{verbosity}}.'),

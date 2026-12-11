@@ -93,6 +93,14 @@ export const StorySettings = z.object({
       fadeHours: z.number().positive().default(8),
       // …and one point per this many rounds (a long conversation barely moves the clock; docs/11 §5.7).
       fadeRounds: z.number().int().positive().default(12),
+      // Expectations (docs/11 §5.11). Rounds are the ones their owner took part in.
+      expectationsMax: z.number().int().min(1).max(20).default(6),
+      expectationsShownFrom: z.number().int().min(1).max(10).default(1),
+      expectationSoonRounds: z.number().int().min(1).max(100).default(3),
+      expectationTodayRounds: z.number().int().min(1).max(500).default(15),
+      expectationSurpriseAt: z.number().int().min(1).max(10).default(7),
+      expectationMetRaise: z.number().int().min(0).max(5).default(1),
+      expectationMissDrop: z.number().int().min(0).max(5).default(2),
       narratorSeesThoughts: z.boolean().default(false),
       playerSpeechHeardImmediately: z.boolean().default(true),
       // Names: who knows whom (docs/11 §2.5). New stories turn it on; older ones keep names common knowledge.

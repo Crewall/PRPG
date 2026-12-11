@@ -61,6 +61,7 @@ export const SCENARIO_TEMPLATES: ScenarioTemplate[] = [
     },
     {
       key: 'composure', label: 'Composure', type: 'number', min: 0, max: 10, default: 7, maxStep: 3,
+      expectations: { surprise: -1 },
       visibility: 'self', changedBy: ['self', 'narrator'],
       description: 'How well the character keeps a calm face. 0 = breaking down.',
       changeGuide: 'Lower under pressure or shock, raise when back in control.',
@@ -94,6 +95,7 @@ export const SCENARIO_TEMPLATES: ScenarioTemplate[] = [
   T('relationships', 'Relationships', 'How each character feels toward each person they have met: trust, affection, and a shared rivalry.', [
     {
       key: 'trust', label: 'Trust', type: 'number', min: 0, max: 10, default: 5, maxStep: 2, scope: 'relation',
+      expectations: { good: 1, bad: -2 },
       bands: [{ upTo: 2, label: 'distrusts' }, { upTo: 6, label: 'unsure' }, { upTo: 10, label: 'trusts' }],
       visibility: 'self', changedBy: ['narrator', 'self'],
       description: 'How much they trust that person. 0 = expects betrayal, 10 = would trust them with their life.',

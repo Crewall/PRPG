@@ -64,8 +64,11 @@ supplies. It runs as a local web server, light enough for **Android via Termux**
   the moment's focus on them allows (⚡⚡ gives one the floor); ↶ Revert undoes the last regenerate, Edit, remove
   or edit, and editing the last reply updates what every character knows (in advanced mode you can also have each
   reply wait for your ✓ Accept, edited or not, before anyone learns it). Characters keep a short nature (their
-  traits) in view every round, hold views of people in proportion, and foresee what comes next: when they turn out
-  wrong, they are surprised and rethink. You can add a major character yourself (+ Add character in the
+  traits) in view every round, hold views of people in proportion, and foresee what comes next. An expectation can
+  come true, partly, not at all or stop mattering; the character says who made it so, and what follows is fair
+  rather than simply good or bad: relief when a fear doesn't come true, a shock when it was sure, trust that only
+  falls when someone chose to let them down (variables you mark move with expectations; every number is in Story
+  options). General Settings are reachable from inside a story (⚙ Story → ⚙ General settings). You can add a major character yourself (+ Add character in the
   Cast tab); the narrator brings them in. On Android, Back closes an open dialog or the side panel first. After an
   update, a banner says whether to reload the page or restart the server. A character's card has a Here switch and
   Awake / Asleep / Unconscious: someone asleep or knocked out hears nothing and can't act until they wake.

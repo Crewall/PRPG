@@ -5,7 +5,7 @@ import { buildCharacterCall, commitCall, hereFromScene, queueForCharacter } from
 import { mixedBeats, parsePlayerInput, parseRoundBlock, emptyBlock } from './contracts.ts';
 import { clampSentences, focusLine, limitsFor } from './focus.ts';
 import type { DialogueReply, PlayerDeclaration } from './contracts.ts';
-import { applyChanges, applyThoughtOps, fadeThoughts } from './service.ts';
+import { applyChanges, applyThoughtOps, expiryNotes, fadeThoughts } from './service.ts';
 import { STATE_KEY } from './variables.ts';
 import type { RoundDeps, RoundEmitter } from './round.ts';
 import { queueCompactions } from './compaction.ts';
@@ -132,7 +132,8 @@ export async function runDialogueExchange(deps: RoundDeps, story: Story, turn: T
       learnFromSpeech(deps, storyId, [player.objectId], reply.say, turn.id);
     }
     const clockMin = deps.stories.advanceClock(storyId, 1);
-    fadeThoughts(deps, storyId, turn.id);
+    // A line of conversation isn't a round for expectations (docs/11 §5.11), but a new day can still close one.
+    for (const [owner, note] of expiryNotes(fadeThoughts(deps, storyId, turn.id))) queueForCharacter(deps, storyId, owner, note, turn.id);
     queueCompactions(deps, storyId, [call.sessionId], turn.id);
     deps.stories.updateTurn(turn.id, {
       narration: line,
