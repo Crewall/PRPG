@@ -151,8 +151,11 @@ const Remember = z.object({
   horizon: z.string().optional(),
   basis: z.union([z.string(), z.number()]).optional(),
 });
-/** How expectations turned out: { "t14": "met" | "missed" } (docs/11 §5.11). */
-const Outcomes = z.record(z.string(), z.unknown()).default({});
+/**
+ * How expectations turned out (docs/11 §5.11): a list of { id, result, cause, why }, or a map { "t14": "met" }.
+ * Kept as written; `parseOutcomes` reads it (and reports what it can't).
+ */
+const Outcomes = z.unknown().transform((x) => (x && typeof x === 'object' ? x : []));
 const Revise = z.object({
   id: z.union([z.string(), z.number()]).transform(String),
   text: z.string().optional(),
@@ -197,6 +200,18 @@ const CharacterReplyShape = {
 };
 export type CharacterReply = Omit<z.infer<z.ZodObject<typeof CharacterReplyShape>>, 'beats'> & { beats: Beat[] };
 
+/** Outcomes as sent to providers that enforce structured outputs (docs/11 §5.11). */
+const OutcomesWire = z
+  .array(
+    z.object({
+      id: z.string(),
+      result: z.enum(['met', 'partly', 'missed', 'moot']),
+      cause: z.enum(['them', 'me', 'circumstance']).optional(),
+      why: z.string().optional(),
+    }),
+  )
+  .optional();
+
 /** The reply's shape as sent to providers that enforce structured outputs (parsing stays lenient). */
 export const CharacterReplyWire = z.object({
   say: z.string(),
@@ -232,7 +247,7 @@ export const CharacterReplyWire = z.object({
       }),
     )
     .optional(),
-  outcomes: z.record(z.string(), z.enum(['met', 'missed'])).optional(),
+  outcomes: OutcomesWire,
   revise: z.array(z.object({ id: z.string(), text: z.string().optional(), importance: z.number().optional() })).optional(),
   forget: z.array(z.string()).optional(),
 });
@@ -403,7 +418,7 @@ export const DialogueReplyWire = z.object({
   remember: z
     .array(z.object({ kind: z.enum(['agenda', 'opinion', 'feeling', 'note', 'expectation']).optional(), about: z.string().optional(), importance: z.number().optional(), confidence: z.number().optional(), hope: z.enum(['hope', 'fear', 'neutral']).optional(), horizon: z.enum(['soon', 'today', 'later']).optional(), basis: z.string().optional(), text: z.string(), tags: z.array(z.string()) }))
     .optional(),
-  outcomes: z.record(z.string(), z.enum(['met', 'missed'])).optional(),
+  outcomes: OutcomesWire,
   revise: z.array(z.object({ id: z.string(), text: z.string().optional(), importance: z.number().optional() })).optional(),
   forget: z.array(z.string()).optional(),
   act: z.string().optional(),

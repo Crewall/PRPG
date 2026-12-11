@@ -26,6 +26,10 @@ const Base = z.object({
 });
 
 const Band = z.object({ upTo: z.number(), label: z.string().min(1) });
+const ExpectationEffects = z
+  .object({ good: z.number().default(0), bad: z.number().default(0), surprise: z.number().default(0) })
+  .transform((e) => (e.good || e.bad || e.surprise ? e : undefined));
+export type ExpectationEffects = { good: number; bad: number; surprise: number };
 
 export const VariableDef = z.discriminatedUnion('type', [
   Base.extend({
@@ -39,6 +43,11 @@ export const VariableDef = z.discriminatedUnion('type', [
     /** Labelled ranges, ascending by upTo: rendered next to the value. */
     bands: z.array(Band).optional(),
     default: z.number().optional(),
+    /**
+     * How the holder's expectations move it (docs/11 §5.11): signed amounts the app applies when one turns out well
+     * for the holder, badly, or as a surprise. Relation scope: toward the person it was about, following the cause.
+     */
+    expectations: ExpectationEffects.optional(),
   }),
   Base.extend({ type: z.literal('text'), maxWords: z.number().int().positive().default(8), default: z.string().optional() }),
   Base.extend({ type: z.literal('choice'), options: z.array(z.string().min(1)).min(2, 'a choice needs at least 2 options'), default: z.string().optional() }),
@@ -78,6 +87,7 @@ export function defProblems(def: VariableDef): string[] {
   }
   if (def.mutual && def.scope !== 'relation') p.push(`${name}: only a relation variable can be mutual`);
   if (def.type === 'number' && def.min !== undefined && def.max !== undefined && def.min >= def.max) p.push(`${name}: min must be below max`);
+  if (def.type === 'number' && def.expectations && def.scope === 'world') p.push(`${name}: a world variable can't move with a character's expectations`);
   if (def.type === 'number' && def.bands) {
     for (let i = 1; i < def.bands.length; i++) if (def.bands[i].upTo <= def.bands[i - 1].upTo) p.push(`${name}: bands must be in ascending order`);
   }

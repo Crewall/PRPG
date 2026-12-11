@@ -154,8 +154,8 @@
     "id": "expectations",
     "group": "Sheets",
     "title": "Expectations",
-    "body": "What a character foresees: what will happen next, how someone will behave. Each has how sure they are (1–10; low means they don't really know or care), whether they hope for it, fear it or just foresee it, a horizon (soon, today, later) and, often, the opinion it comes from. Every round the character says which came true or didn't, as they see it. Being right strengthens the view behind it a little; being wrong weakens it more, and the character is told (surprise, relief, disappointment), so suspicions can be corrected instead of growing forever. Expectations expire with their horizon.",
-    "example": "t14 · expectation about #kael · fear, 6/10 sure, matters 5, soon: He will dodge the question about the ledger."
+    "body": "What a character foresees: what will happen next, how someone will behave. Each has how sure they are (1–10; low is a guess), whether they hope for it, fear it or just foresee it, a horizon (soon, today, later), often the person whose doing it is, and the opinion it comes from. Every round the character sees its open ones and says how any of them turned out, as it sees it: came true, partly, didn't, or no longer in question; the rest stay open. For one about someone it also says who made it so: that person's own choice, itself, or circumstance (a reason they couldn't help).\n\nWhat follows is not simply good for a hit and bad for a miss: a fear that doesn't come true is relief. Being right strengthens the view behind it a little; being wrong weakens it more, unless nobody was to blame. A miss the character was sure of is a surprise, and it is told to let it show. Number variables can move too (scenario variables → \"How their expectations move it\"): trust toward someone rises when they chose to do right by the character and falls only when they chose otherwise, never for what they couldn't help.\n\n\"Soon\" and \"today\" ones run out after a number of rounds the character takes part in (rounds asleep, away, in the background or in a direct conversation don't count); the character is told it never found out. Every number here is in Story options → Minds engine → Expectations.",
+    "example": "\"outcomes\": [{ \"id\": \"t14\", \"result\": \"missed\", \"cause\": \"circumstance\", \"why\": \"the bridge was out\" }]"
   },
   {
     "id": "advanced",
@@ -210,6 +210,12 @@
     "group": "Story setup",
     "title": "Long stories (compaction)",
     "body": "Each mind keeps one growing conversation, which providers cache cheaply. When one grows past its limit (Story options → Minds engine), a light model folds its oldest half into a recap: in the character's own words, or \"the story so far\" for the narrator. Pinned thoughts are always kept. Rewind undoes it."
+  },
+  {
+    "id": "general-settings",
+    "group": "Settings",
+    "title": "Settings from inside a story",
+    "body": "Story options (⚙ Story) → ⚙ General settings opens the Settings for every story (providers, models, tiers, prompts) without leaving for the home page; ← Back to the story there returns you to where you were. Story options themselves hold what belongs to this story only (verbosity, fading, expectations…)."
   },
   {
     "id": "providers",

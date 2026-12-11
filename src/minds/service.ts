@@ -6,8 +6,7 @@ import type { SheetStore, ThoughtStore, VariableStore, CharacterSheet, SheetPatc
 import { REL, STATE_KEY, appliesTo, canSee, defaultValue, relationHolder, renderValue, runPipeline, splitFinalId } from './variables.ts';
 import type { ChangeOutcome, HolderInfo, Proposal, VariableDef, VariableValue, Viewer } from './variables.ts';
 import {
-  HORIZON_ROUNDS,
-  MAX_EXPECTATIONS,
+  EXPECTATION_DEFAULTS,
   MAX_RAISE,
   OPINION_CAP,
   MAX_AGENDA,
@@ -20,12 +19,13 @@ import {
   normalizeKind,
   normalizeHope,
   normalizeHorizon,
+  parseOutcomes,
   parseThoughtHandle,
   prepareRemember,
   renderThought,
   thoughtHandle,
 } from './thoughts.ts';
-import type { RememberOp, ReviseOp, Thought } from './thoughts.ts';
+import type { ExpectationOutcome, ExpectationSettings, RememberOp, ReviseOp, Thought } from './thoughts.ts';
 import { normalizeTag } from './text.ts';
 
 // The Minds data layer's operations (docs/11): sheets, variables and thoughts
@@ -140,20 +140,34 @@ export function thoughtLens(deps: MindsDeps, storyId: string) {
   return { current, aboutHandle, render, clock, turnIndex, fadeHours, fadeRounds };
 }
 
+/** The story's expectation settings (docs/11 §5.11). */
+export function expectationSettings(deps: Pick<MindsDeps, 'stories'>, storyId: string): ExpectationSettings {
+  const m = deps.stories.getStory(storyId)?.settings.minds;
+  const D = EXPECTATION_DEFAULTS;
+  return {
+    max: m?.expectationsMax ?? D.max,
+    shownFrom: m?.expectationsShownFrom ?? D.shownFrom,
+    soonRounds: m?.expectationSoonRounds ?? D.soonRounds,
+    todayRounds: m?.expectationTodayRounds ?? D.todayRounds,
+    surpriseAt: m?.expectationSurpriseAt ?? D.surpriseAt,
+    metRaise: m?.expectationMetRaise ?? D.metRaise,
+    missDrop: m?.expectationMissDrop ?? D.missDrop,
+  };
+}
+
 /**
  * End of round (docs/11 §5.7, §5.11): thoughts whose current importance reached 0 fade; expectations past their
- * horizon expire. Run once per round, after the clock moved.
+ * horizon expire (counted in the rounds their owner took part in; `today` also at a new in-story day). Run once per
+ * round or conversation line, after the clock moved. Returns what faded or expired (see `expiryNotes`).
  */
 export function fadeThoughts(deps: MindsDeps, storyId: string, turnId: string | null): Thought[] {
-  const { current, clock, turnIndex } = thoughtLens(deps, storyId);
-  const createdIndex = (t: Thought) => (t.createdTurnId ? deps.stories.getTurn(t.createdTurnId)?.index : undefined);
+  const { current, clock } = thoughtLens(deps, storyId);
+  const xs = expectationSettings(deps, storyId);
   const faded: Thought[] = [];
   for (const t of deps.thoughts.listActiveForStory(storyId)) {
     if (t.kind === 'expectation' && t.horizon !== 'later') {
-      const born = createdIndex(t) ?? t.renewedTurnIndex ?? undefined;
-      const rounds = born !== undefined && turnIndex != null ? turnIndex - born : 0;
       const newDay = t.createdClockMin != null && clock != null && Math.floor(clock / 1440) > Math.floor(t.createdClockMin / 1440);
-      if ((t.horizon === 'soon' && rounds >= HORIZON_ROUNDS.soon) || (t.horizon === 'today' && (rounds >= HORIZON_ROUNDS.today || newDay))) {
+      if ((t.horizon === 'soon' && t.openRounds >= xs.soonRounds) || (t.horizon === 'today' && (t.openRounds >= xs.todayRounds || newDay))) {
         deps.thoughts.setStatus(t.id, 'expired', turnId);
         faded.push({ ...t, status: 'expired' });
       }
@@ -164,6 +178,17 @@ export function fadeThoughts(deps: MindsDeps, storyId: string, turnId: string | 
     faded.push({ ...t, status: 'faded' });
   }
   return faded;
+}
+
+/** What each owner is told about its expectations that ran out unresolved (docs/11 §5.11), by owner. */
+export function expiryNotes(gone: Thought[]): Map<string, string> {
+  const by = new Map<string, string[]>();
+  for (const t of gone) {
+    if (t.kind !== 'expectation' || t.status !== 'expired') continue;
+    const line = `- You never found out whether it would happen (t${t.seq}, now closed): ${t.text}`;
+    by.set(t.owner, [...(by.get(t.owner) ?? []), line]);
+  }
+  return new Map([...by].map(([owner, lines]) => [owner, `Expectations that ran out:\n${lines.join('\n')}`]));
 }
 
 /**
@@ -192,7 +217,7 @@ export function applyThoughtOps(
   deps: MindsDeps,
   storyId: string,
   owner: string,
-  ops: { remember?: RememberOp[]; forget?: unknown[]; revise?: ReviseOp[]; outcomes?: Record<string, unknown> },
+  ops: { remember?: RememberOp[]; forget?: unknown[]; revise?: ReviseOp[]; outcomes?: unknown },
   source: Thought['source'],
   turnId: string | null = null,
 ): ThoughtOpsResult {
@@ -233,28 +258,19 @@ export function applyThoughtOps(
   }
 
   // How expectations turned out, as the owner judges it (docs/11 §5.11). Lopsided on purpose: a miss weighs more.
-  for (const [h, raw] of Object.entries(ops.outcomes ?? {})) {
-    const outcome = String(raw ?? '').trim().toLowerCase();
-    if (outcome !== 'met' && outcome !== 'missed') continue;
-    const e = bySeq(h);
-    if (!e || e.kind !== 'expectation' || e.status !== 'active') continue;
-    deps.thoughts.setStatus(e.id, outcome, turnId);
-    const basis = e.basis ? deps.thoughts.get(e.basis) : undefined;
-    const live = basis && basis.status === 'active' ? basis : undefined;
-    const ref = live ? ` (t${live.seq})` : '';
-    if (outcome === 'met') {
-      if (live) {
-        deps.thoughts.update(live.id, { importance: held(live.kind, live.about, Math.min(10, live.importance + 1), live.importance) });
-        deps.thoughts.renew([live.id], clock);
-      }
-      result.outcomes.push(
-        e.hope === 'hope' ? `It came true, as you hoped (t${e.seq}): ${e.text}` : e.hope === 'fear' ? `What you feared happened (t${e.seq}): ${e.text}${live ? ` It weighs more on t${live.seq} now.` : ''}` : `As you expected (t${e.seq}): ${e.text}${live ? ` That bears out t${live.seq}.` : ''}`,
-      );
-    } else {
-      if (live) deps.thoughts.update(live.id, { importance: Math.max(1, live.importance - 2) });
-      const head = e.hope === 'fear' ? 'Relief: what you feared didn’t happen' : e.hope === 'hope' ? 'Disappointment: what you hoped for didn’t happen' : 'Surprise: you expected otherwise';
-      result.outcomes.push(`${head} (t${e.seq}: ${e.text}).${live ? ` Rethink t${live.seq}${ref ? '' : ''} if you see it differently now.` : ''}`);
+  const parsedOutcomes = parseOutcomes(ops.outcomes);
+  if (parsedOutcomes.unread.length) {
+    result.notes.push(`Not read in "outcomes": ${parsedOutcomes.unread.join('; ')}. Write each as { "id": "t9", "result": "met" | "partly" | "missed" | "moot" }.`);
+  }
+  for (const o of parsedOutcomes.outcomes) {
+    if (o.result === 'open') continue; // nothing about it yet: it stays open
+    const e = bySeq(o.id);
+    if (!e || e.kind !== 'expectation') {
+      result.notes.push(`Not closed: ${o.id} is not one of your expectations.`);
+      continue;
     }
+    if (e.status !== 'active') continue;
+    result.outcomes.push(closeExpectation(deps, storyId, owner, e, o, { turnId, clock, held }));
   }
 
   // Revise: the old thought is kept as history; a new one takes its place (docs/11 §5.8).
@@ -330,7 +346,7 @@ export function applyThoughtOps(
     if (prepared.kind === 'expectation') {
       // At most a few open expectations: the least important, oldest one gives way.
       const open = deps.thoughts.list(storyId, owner).filter((t) => t.kind === 'expectation');
-      if (open.length >= MAX_EXPECTATIONS) {
+      if (open.length >= expectationSettings(deps, storyId).max) {
         const out = [...open].sort((a, b) => a.importance - b.importance || a.seq - b.seq)[0];
         deps.thoughts.setStatus(out.id, 'expired', turnId);
       }
@@ -353,6 +369,102 @@ export function applyThoughtOps(
     for (const n of prepared.notes) result.notes.push(`${thoughtHandle(t)}: ${n}.`);
   }
   return result;
+}
+
+/** Signed amounts are rounded toward zero for whole-number variables (a half of 1 is nothing). */
+const towardZero = (n: number, step: number) => (Number.isInteger(step) ? Math.trunc(n) : Math.round(n * 1000) / 1000);
+
+/**
+ * Close one expectation as its owner judged it (docs/11 §5.11) and apply what follows: the thought it comes from,
+ * the variables that move with expectations, and the line its owner reads next round.
+ */
+function closeExpectation(
+  deps: MindsDeps,
+  storyId: string,
+  owner: string,
+  e: Thought,
+  o: ExpectationOutcome,
+  ctx: { turnId: string | null; clock: number | null; held: (kind: Thought['kind'], about: string | null, importance: number, from?: number) => number },
+): string {
+  const xs = expectationSettings(deps, storyId);
+  const result = o.result as Exclude<ExpectationOutcome['result'], 'open'>;
+  deps.thoughts.setStatus(e.id, result, ctx.turnId);
+  const hope = e.hope ?? 'neutral';
+  const confidence = e.confidence ?? 5;
+  // Good or bad for the owner: what it wanted happening, or what it dreaded not happening. Partly counts half.
+  const wants = hope === 'hope' ? 1 : hope === 'fear' ? -1 : 0;
+  const happened = result === 'met' ? 1 : result === 'partly' ? 0.5 : result === 'missed' ? -1 : 0;
+  const valence = wants * happened;
+  const surprise = (result === 'missed' && confidence >= xs.surpriseAt) || (result === 'met' && confidence <= 10 - xs.surpriseAt);
+  const excused = result === 'missed' && (o.cause === 'circumstance' || o.cause === 'me');
+
+  // The thought it comes from.
+  const basis = e.basis ? deps.thoughts.get(e.basis) : undefined;
+  const live = basis && basis.status === 'active' ? basis : undefined;
+  let basisNote = '';
+  if (live && (result === 'met' || result === 'partly')) {
+    if (result === 'met' && xs.metRaise > 0) deps.thoughts.update(live.id, { importance: ctx.held(live.kind, live.about, Math.min(10, live.importance + xs.metRaise), live.importance) });
+    deps.thoughts.renew([live.id], ctx.clock);
+    basisNote = result === 'partly' ? ` It keeps t${live.seq} in mind.` : hope === 'fear' ? ` It weighs more on t${live.seq} now.` : ` That bears out t${live.seq}.`;
+  } else if (live && result === 'missed') {
+    if (excused) basisNote = ` ${o.cause === 'me' ? 'It came down to you' : 'There was a reason they couldn\u2019t help'}, so t${live.seq} stands.`;
+    else {
+      if (xs.missDrop > 0) deps.thoughts.update(live.id, { importance: Math.max(1, live.importance - xs.missDrop) });
+      basisNote = ` Rethink t${live.seq} if you see it differently now.`;
+    }
+  }
+
+  // Variables that move with expectations: the owner's own, and toward the person it was about (by the cause).
+  const proposals: Proposal[] = [];
+  const labels = new Map<string, string>();
+  for (const d of deps.variables.listDefs(storyId)) {
+    if (d.type !== 'number' || !d.expectations) continue;
+    const fx = d.expectations;
+    let amount = 0;
+    let holder: string;
+    if (d.scope === 'character') {
+      holder = owner;
+      amount = valence > 0 ? fx.good * valence : valence < 0 ? fx.bad * -valence : 0;
+    } else if (d.scope === 'relation') {
+      if (!e.about || e.about === owner || !deps.sheets.get(e.about)) continue;
+      holder = relationHolder(d, owner, e.about);
+      // Empathy: credit or blame only for what they chose; unclear gives full credit and half the blame.
+      const share = o.cause === 'them' ? 1 : o.cause ? 0 : valence > 0 ? 1 : 0.5;
+      amount = (valence > 0 ? fx.good * valence : valence < 0 ? fx.bad * -valence : 0) * share;
+    } else continue;
+    if (surprise) amount += fx.surprise;
+    amount = towardZero(amount, d.step);
+    if (!amount) continue;
+    proposals.push({ change: { holder, key: d.key, op: 'delta', value: amount, why: `expectation t${e.seq} ${result}` }, by: 'system' });
+    if (d.visibility !== 'hidden') labels.set(`${holder}\u0000${d.key}`, d.scope === 'relation' ? `${d.label} toward #${deps.memory.getObject(e.about!)?.handle ?? '?'}` : d.label);
+  }
+  const changes: string[] = [];
+  if (proposals.length) {
+    for (const out of applyChanges(deps, storyId, proposals, ctx.turnId)) {
+      if (out.result !== 'applied' && out.result !== 'clamped') continue;
+      if (JSON.stringify(out.old) === JSON.stringify(out.new)) continue;
+      const label = labels.get(`${out.proposal.change.holder}\u0000${out.proposal.change.key}`);
+      if (label) changes.push(`${label} ${out.old} → ${out.new}`);
+    }
+  }
+
+  const head =
+    result === 'met'
+      ? hope === 'hope' ? 'It came true, as you hoped' : hope === 'fear' ? 'What you feared happened' : 'As you expected'
+      : result === 'partly'
+        ? hope === 'hope' ? 'Only part of what you hoped for came true' : hope === 'fear' ? 'Part of what you feared happened' : 'Partly as you expected'
+        : result === 'missed'
+          ? hope === 'fear' ? 'Relief: what you feared didn\u2019t happen' : hope === 'hope' ? 'Disappointment: what you hoped for didn\u2019t happen' : 'Surprise: you expected otherwise'
+          : 'No longer in question';
+  const cause = o.cause === 'circumstance' ? ' Nobody chose it.' : o.cause === 'me' ? ' It came down to you.' : '';
+  const why = o.why ? ` (${o.why})` : '';
+  const shock = surprise
+    ? result === 'missed'
+      ? ` You were ${confidence}/10 sure: it shakes you. Let it show in how you are now ("state").`
+      : ` You hardly believed it (${confidence}/10): it catches you off guard. Let it show in how you are now ("state").`
+    : '';
+  const told = `${e.text}${why}`;
+  return `${head} (t${e.seq}): ${told}${/[.!?…]$/.test(told) ? '' : '.'}${excused && live ? '' : cause}${basisNote}${changes.length ? ` Your ${changes.join(', ')}.` : ''}${shock}`;
 }
 
 /** A user's edit of one thought (advanced mode): text, kind, importance, about, tags; an expectation's confidence, hope, horizon. */

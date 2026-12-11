@@ -23,19 +23,45 @@ export const NARRATOR_SEES = 7;
 export const OPINION_CAP = 7;
 /** A revision raises importance by at most this much (docs/11 §5.7b). */
 export const MAX_RAISE = 2;
-/** Open expectations per character (docs/11 §5.11). */
-export const MAX_EXPECTATIONS = 6;
-/** Expectations from this confidence are shown to their owner each round. */
-export const EXPECTATION_SHOWN = 3;
-/** Rounds after which an unresolved expectation expires, by horizon. */
-export const HORIZON_ROUNDS = { soon: 3, today: 15 } as const;
+/**
+ * Expectations (docs/11 §5.11): the defaults of the story settings that tune them (`minds.expectation*`). Rounds are
+ * counted in the rounds the owner took part in.
+ */
+export const EXPECTATION_DEFAULTS = {
+  /** Open expectations per character. */
+  max: 6,
+  /** Shown to their owner each round from this confidence (1 = all). */
+  shownFrom: 1,
+  /** Rounds after which an unresolved expectation expires, by horizon. */
+  soonRounds: 3,
+  todayRounds: 15,
+  /** A miss held at this confidence or more is a surprise (and a hit held at 10 − this or less). */
+  surpriseAt: 7,
+  /** What a hit adds to the thought it comes from, and a miss takes away. */
+  metRaise: 1,
+  missDrop: 2,
+} as const;
+export type ExpectationSettings = { -readonly [K in keyof typeof EXPECTATION_DEFAULTS]: number };
 
 export const THOUGHT_KINDS = ['agenda', 'opinion', 'feeling', 'note', 'expectation'] as const;
 export const HOPES = ['hope', 'fear', 'neutral'] as const;
 export type Hope = (typeof HOPES)[number];
 export const HORIZONS = ['soon', 'today', 'later'] as const;
 export type Horizon = (typeof HORIZONS)[number];
-export type Outcome = 'met' | 'missed';
+/** How an expectation turned out (docs/11 §5.11). `open`: nothing about it yet (no change). */
+export const OUTCOME_RESULTS = ['met', 'partly', 'missed', 'moot', 'open'] as const;
+export type OutcomeResult = (typeof OUTCOME_RESULTS)[number];
+/** Who made it turn out this way: the person it was about, the owner, or circumstance (a reason they couldn't help). */
+export const OUTCOME_CAUSES = ['them', 'me', 'circumstance'] as const;
+export type OutcomeCause = (typeof OUTCOME_CAUSES)[number];
+export interface ExpectationOutcome {
+  /** The expectation's short id as written ("t9"). */
+  id: string;
+  result: OutcomeResult;
+  /** Undefined = unclear. */
+  cause?: OutcomeCause;
+  why?: string;
+}
 export const ThoughtKind = z.enum(THOUGHT_KINDS);
 export type ThoughtKind = z.infer<typeof ThoughtKind>;
 
@@ -53,6 +79,73 @@ export function normalizeKind(x: unknown): ThoughtKind {
   if (/^(feeling|feelings|emotion)$/.test(k)) return 'feeling';
   if (/^(expectation|expectations|expect|prediction|guess|hope|fear|foresee)$/.test(k)) return 'expectation';
   return 'note';
+}
+
+/** A result as a model may write it ("came true", "yes", "half", "wrong", "no longer") → one of the five, or undefined. */
+export function normalizeResult(x: unknown): OutcomeResult | undefined {
+  if (x === true) return 'met';
+  if (x === false) return 'missed';
+  const k = String(x ?? '').trim().toLowerCase().replace(/[’']/g, "'").replace(/[.!]+$/, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+  if (!k) return undefined;
+  if (/^(open|pending|not yet|nothing( yet)?|unknown|unclear|undecided|neutral|still open|no news|wait(ing)?|none|n\/a|unchanged)$/.test(k)) return 'open';
+  if (/^(moot|void|irrelevant|obsolete|cancell?ed|dropped|no longer( relevant| applies| matters)?|doesn't apply|does not apply|not relevant|n\/a any more|gone|withdrawn)$/.test(k)) return 'moot';
+  if (/^(part(ly|ial|ially)?( met| true| fulfilled)?|half( met| true)?|some(what|( of it))|mixed|in part|kind of|sort of|almost|mostly)$/.test(k)) return 'partly';
+  if (/^(missed|miss|false|no|wrong|failed|fail|unmet|not met|broken|didn't happen|did not happen|didn't come true|did not come true|not true|disproved|disproven|refuted|mistaken|incorrect|off)$/.test(k)) return 'missed';
+  if (/^(met|meet|hit|true|yes|right|correct|confirmed|fulfilled|happened|came true|it happened|as expected|proven|proved|done|kept|true indeed)$/.test(k)) return 'met';
+  return undefined;
+}
+
+/** A cause as a model may write it → one of the three, or undefined (unclear). */
+export function normalizeCause(x: unknown): OutcomeCause | undefined {
+  const k = String(x ?? '').trim().toLowerCase().replace(/[’']/g, "'").replace(/[.!]+$/, '').replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+  if (!k || /^(unclear|unknown|\?|not sure|unsure)$/.test(k)) return undefined;
+  if (/^(me|myself|i|self|mine|my (fault|doing|choice|mistake)|on me|i did)$/.test(k)) return 'me';
+  if (/^(circumstances?|chance|luck|bad luck|good luck|fate|nobody|no one|none|noone|accident|not (their|his|her) fault|no fault|someone else|others?|excused|valid reason|(they|he|she) couldn't help it|weather|world|outside|external)$/.test(k)) return 'circumstance';
+  if (/^(them|they|him|her|their (fault|doing|choice)|his (fault|doing|choice)|her (fault|doing|choice)|other|the other|blame|fault|their own choice|on (them|him|her)|deliberate|on purpose)$/.test(k) || /^#/.test(k)) return 'them';
+  return undefined;
+}
+
+/**
+ * The outcomes of a reply (docs/11 §5.11), as a model may write them: a list of
+ * `{ id, result, cause, why }` (also `outcome`, `status`, `fault`, `reason`), a map `{ "t9": "met" }` or
+ * `{ "t9": { result, cause } }`. Entries that can't be read come back in `unread`.
+ */
+export function parseOutcomes(raw: unknown): { outcomes: ExpectationOutcome[]; unread: string[] } {
+  const outcomes: ExpectationOutcome[] = [];
+  const unread: string[] = [];
+  const add = (id: unknown, v: unknown) => {
+    const idText = String(id ?? '').trim();
+    let resultRaw: unknown = v;
+    let causeRaw: unknown;
+    let why: unknown;
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      const o = v as Record<string, unknown>;
+      resultRaw = o.result ?? o.outcome ?? o.status ?? o.met ?? o.value;
+      causeRaw = o.cause ?? o.fault ?? o.blame ?? o.who ?? o.by;
+      why = o.why ?? o.reason ?? o.because ?? o.note;
+    }
+    const result = normalizeResult(resultRaw);
+    if (parseThoughtHandle(idText) === undefined || !result) {
+      unread.push(`${idText || '(no id)'}: ${typeof resultRaw === 'string' ? `"${resultRaw}"` : JSON.stringify(resultRaw ?? null)}`);
+      return;
+    }
+    const cause = normalizeCause(causeRaw);
+    outcomes.push({ id: idText, result, ...(cause ? { cause } : {}), ...(typeof why === 'string' && why.trim() ? { why: clampWords(why.trim(), 25).text } : {}) });
+  };
+  if (Array.isArray(raw)) {
+    for (const e of raw) {
+      if (e && typeof e === 'object' && !Array.isArray(e)) {
+        const o = e as Record<string, unknown>;
+        add(o.id ?? o.expectation ?? o.thought ?? o.t, o);
+      } else if (typeof e === 'string' && /^\s*t?\d+\s*[:=]/i.test(e)) {
+        const [id, ...rest] = e.split(/[:=]/);
+        add(id, rest.join(':'));
+      } else unread.push(JSON.stringify(e));
+    }
+  } else if (raw && typeof raw === 'object') {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) add(k, v);
+  }
+  return { outcomes, unread };
 }
 
 /** "fear", "dread" → 'fear'; "want", "wish" → 'hope'; anything else 'neutral'. */
@@ -96,7 +189,7 @@ export const ReviseOp = z.object({
 });
 export type ReviseOp = z.infer<typeof ReviseOp>;
 
-export type ThoughtStatus = 'active' | 'revoked' | 'revised' | 'faded' | 'met' | 'missed' | 'expired';
+export type ThoughtStatus = 'active' | 'revoked' | 'revised' | 'faded' | 'met' | 'partly' | 'missed' | 'moot' | 'expired';
 
 export interface Thought {
   id: string;
@@ -127,6 +220,8 @@ export interface Thought {
   hope: Hope | null;
   horizon: Horizon | null;
   basis: string | null;
+  /** Expectations: the rounds its owner took part in while it was open (the horizon counts these, docs/11 §5.11). */
+  openRounds: number;
   /** When it was last changed by hand (advanced mode), or null (docs/11 §5.10c). */
   userEditedAt: number | null;
   /** Its wording before the last hand edit of the text. */

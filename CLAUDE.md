@@ -41,7 +41,9 @@ is right.
       (`src/minds/focus.ts`), one-step Revert after regenerate/Edit/remove/edit (`undo_slots`), and ✎ on the last
       reply re-committing the round (`TurnPipeline.editReply`);
     - opinions kept in proportion (no renewal by presence, fading by rounds, a ceiling of 7 rising one per scene),
-      the character's nature (traits as nuanced phrases), expectations that can be met or missed;
+      the character's nature (traits as nuanced phrases), expectations v2 (met / partly / missed / moot, a cause, fair
+      consequences on the thought behind them, state and variables, horizons in the owner's own rounds, all tunable in
+      Story options; doc 11 §5.11);
     - overload handling: real waits on 429/503, a fallback model per tier, job backoff, re-seeding;
   - shared: rewind/edit and ↻ regenerate on every reply (failed attempts are dropped before the next turn), the premise randomizer, the
     Settings UI, the adjudicator + hidden dice (kept, not in the Minds round);
@@ -51,9 +53,10 @@ is right.
     (the mind is told, a forgotten thought isn't written back, rewinds keep them); the version check (a banner:
     reload the page or restart the server after an update; `src/util/version.ts`, `client/dist/version.js`); who is
     here and who can perceive (a Here switch on the card; asleep / unconscious characters hear nothing, get no
-    brief and are never called; `src/minds/presence.ts`); review each reply before it is applied (advanced mode,
+    brief and are never called; `src/minds/presence.ts`); general Settings from inside a story (Story options);
+    review each reply before it is applied (advanced mode,
     `minds.reviewReplies`; the round waits in status `review` until ✓ Accept, edited or not; doc 10 §10c);
-  - 319 passing tests.
+  - 328 passing tests.
 - **Designed, not built:** branching retries, converting legacy stories, the interviewer for Minds, automatic
   dialogue mode, referee + dice for special cases (doc 10 §14).
 

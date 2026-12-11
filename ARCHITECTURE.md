@@ -166,7 +166,9 @@ server refuses (409) rather than undo the wrong turns.
    turn waits with status `review` and `meta.review` (the narrator's reply, the characters' raw replies, direction,
    order). `POST …/turns/:turnId/accept` (`TurnPipeline.acceptReply`) replays the round from those outputs, with
    the edited prose and a revised block if the reply was edited, and goes on to steps 5–6.
-5. One transaction commits everything: threads, thoughts, cast and scene changes, variable and state changes by
+5. One transaction commits everything: threads, thoughts (expectations closed as each character judged them, with
+   their effects on the thought behind them and on variables that move with expectations, by `system`; doc 11
+   §5.11), cast and scene changes, variable and state changes by
    the rules, the narrator's notes, names learned (from speech heard, the prose for the player, the block's
    `names`), ties (a newcomer's `cast.enter.ties`, the block's `ties`), each character's brief (names it doesn't
    know replaced by handles) plus the exact words it heard, the clock, the turn. Briefs that say he/she without a
@@ -221,7 +223,7 @@ over drama, physics not morals") → the engine rolls a hidden d100 → `outcome
 | `rules` | unused (the overseer was never built) |
 | `character_sheets` | Minds: description, the narrator's hand-over (`concept`), appearance, pronouns, known-as, one-sentence state, awareness (awake / asleep / unconscious), player flag, tier override |
 | `variable_defs` / `variable_values` / `variable_changes` | Minds: scenario variables (Zod JSON), values per holder or 'world', every attempted change |
-| `thoughts` / `thought_tags` | Minds: self-written memories: kind (agenda / opinion / feeling / note), importance 1–10 that fades, subject, tags; active / revoked / revised / faded; hand edits marked (`user_edited_at`, kept across rewinds) |
+| `thoughts` / `thought_tags` | Minds: self-written memories: kind (agenda / opinion / feeling / note / expectation), importance 1–10 that fades, subject, tags; active / revoked / revised / faded, and for expectations met / partly / missed / moot / expired with `open_rounds` (the rounds its owner took part in, doc 11 §5.11); hand edits marked (`user_edited_at`, kept across rewinds) |
 | `character_met` | Minds: pairs of characters who have met (relation variables exist for them) |
 | `undo_slots` | one Revert step per story: the full state saved before a regenerate, Edit, remove or edit |
 | `name_knowledge` | Minds: who knows whose name (viewer → subject) |
@@ -298,7 +300,7 @@ the call waits), `thread.activity` (live agent status bar).
 
 ```bash
 npm install
-npm test            # Vitest, 319 tests, deterministic — fake and replay LLM drivers, no network
+npm test            # Vitest, 328 tests, deterministic — fake and replay LLM drivers, no network
 npm run typecheck   # tsc --noEmit
 npm start           # http://127.0.0.1:7777 (needs config.json)
 npm run smoke       # live check against each configured provider (needs real keys)

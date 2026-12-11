@@ -695,6 +695,10 @@ UI pieces (`client/dist/minds.js`, `help.js`, wired in `app.js`):
   override, every value by type, thoughts (pin, forget, add).
 - **Scenario editor** (Story options → Minds engine, or the Cast tab): templates, add / edit / reorder / delete,
   each field by type, and a live preview of what the AIs will read.
+- **Story options** (⚙ Story): this story's settings, the Minds budgets and an **Expectations** group (doc 11
+  §5.11), and **⚙ General settings**, which opens the Settings for every story; its pages then offer **← Back to
+  the story** (remembered for the browser tab).
+- **Save bars** stay at the bottom of a dialog section or settings page while it scrolls.
 - **Help** (**?**) in every top bar (§11.1).
 
 ### 11.1 Help panel

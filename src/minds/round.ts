@@ -17,7 +17,7 @@ import { focusFor, focusLine, holdToLimits, limitsFor } from './focus.ts';
 import type { CharacterReply, PlayerDeclaration, RoundBlock } from './contracts.ts';
 import { chooseCallers } from './gate.ts';
 import type { GateCandidate } from './gate.ts';
-import { applyChanges, applyThoughtOps, createCharacter, fadeThoughts, updateSheet } from './service.ts';
+import { applyChanges, applyThoughtOps, createCharacter, expiryNotes, fadeThoughts, updateSheet } from './service.ts';
 import { STATE_KEY, relationHolder, relationParts, renderRange } from './variables.ts';
 import type { ChangeOutcome, Proposal } from './variables.ts';
 import { clampWords, isPlaceholder, isRealName, realValue, slugify } from './text.ts';
@@ -423,6 +423,8 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
       if (!r.call || !r.reply || r.raw === undefined) continue;
       commitCall(deps, r.call, r.raw, turn.id);
       const ops = applyThoughtOps(deps, storyId, r.objectId, { remember: r.reply.remember, revise: r.reply.revise, forget: r.reply.forget, outcomes: r.reply.outcomes }, 'self', turn.id);
+      // It took part in this round: its open expectations from earlier rounds are one round older (docs/11 §5.11).
+      deps.thoughts.countRound(storyId, r.objectId, turn.id);
       if (ops.notes.length) memoryNotes.set(r.objectId, ops.notes);
       if (ops.outcomes.length) outcomeNotes.set(r.objectId, ops.outcomes);
       changedIds.add(r.objectId);
@@ -677,8 +679,9 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
     // 5f. The narrator's thread, the clock, the turn.
     commitCall(deps, nCall, narratorText, turn.id);
     const clockMin = deps.stories.advanceClock(storyId, block.time && block.time > 0 ? block.time : DEFAULT_TURN_MINUTES);
-    // Thoughts that went unrenewed for long enough fade (docs/11 §5.7).
-    fadeThoughts(deps, storyId, turn.id);
+    // Thoughts that went unrenewed for long enough fade (docs/11 §5.7); expectations past their horizon close, and
+    // their owners are told (§5.11).
+    for (const [owner, note] of expiryNotes(fadeThoughts(deps, storyId, turn.id))) queueForCharacter(deps, storyId, owner, note, turn.id);
     // A mind not written yet (its seeding failed: an overloaded provider, an empty reply) is tried again each
     // round it is present, unless a seed for it is still waiting.
     for (const oid of presentIds) {

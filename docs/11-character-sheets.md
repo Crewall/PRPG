@@ -1,6 +1,6 @@
 # 11 — Character sheets: description, state, variables, thoughts
 
-**Status: built (milestones M2, M4, M6 and M7 of doc 10)**, seeding, recaps after compaction, the public profile (§2.4), the guaranteed player character (§2.1), names that are learned (§2.5), the narrator's hand-over and ties (§2.3, §2.6), relation variables (§4.9), the guided scenario editor (§4.8), thoughts v2 with kinds, importance and fading (§5.6–5.9), opinions kept in proportion (§5.7b), the character's nature (§2.7), expectations (§5.11), the full character sheet (§5.10), hand edits that stick (§5.10c) and adding a character during play (§2.2) included; the compactor does not propose thought merges yet (doc 10 §14). Part of the Minds engine ([doc 10](10-minds-engine.md)). This doc defines what a
+**Status: built (milestones M2, M4, M6 and M7 of doc 10)**, seeding, recaps after compaction, the public profile (§2.4), the guaranteed player character (§2.1), names that are learned (§2.5), the narrator's hand-over and ties (§2.3, §2.6), relation variables (§4.9), the guided scenario editor (§4.8), thoughts v2 with kinds, importance and fading (§5.6–5.9), opinions kept in proportion (§5.7b), the character's nature (§2.7), expectations v2 (§5.11: results, causes, consequences, the owner's own rounds, settings), the full character sheet (§5.10), hand edits that stick (§5.10c) and adding a character during play (§2.2) included; the compactor does not propose thought merges yet (doc 10 §14). Part of the Minds engine ([doc 10](10-minds-engine.md)). This doc defines what a
 character *is* in data, who may see and change each part, and how its self-written memory works.
 
 ---
@@ -250,6 +250,7 @@ it, who sees it and who may change it, plus guidance for the AIs on when and how
 | `changeGuide` | For the AIs: **when and how** to change it ("lower by 1–3 when hurt; 0 = unconscious"). |
 | `bands` | Numbers only, optional: labelled ranges ("0–2 critical, 3–5 hurt, 6–10 fine") rendered next to the value so models read numbers consistently. |
 | `order` | Display order. |
+| `expectations` | Numbers in character or relation scope, optional: `{ good, bad, surprise }`, signed amounts the app applies when one of the holder's expectations turns out well, badly or surprisingly (§5.11). Relation scope: toward the person it was about, following who caused it. |
 
 ### 4.2 Types
 
@@ -361,7 +362,9 @@ field).
   kind's fields; *Who has it* (buttons, and for chosen characters a checklist of the cast by name); *Who can see
   it* (three cards: Everyone present · Only them (and the narrator) · Only the narrator); *Who changes it*
   (the narrator, they themselves); *What it means* and *When it changes* (for the AIs, with example
-  placeholders). "More" holds the key, unit, largest change per round and labelled ranges.
+  placeholders). "More" holds the key, unit, largest change per round, labelled ranges, and for numbers *How
+  expectations move it* (when one turns out well, badly, surprisingly; §5.11), shown as its own row. The trust preset and
+  the Relationships template move trust +1 / −2; the Intrigue template's composure −1 on a surprise.
 - Problems show on the card they belong to as you type (the server's validation, through the preview call).
 - The live preview of how a character and the narrator read it stays at the bottom (§4.5).
 - **Values** are edited where they live: each character's sheet (§5.10), the world card on the Cast tab
@@ -577,31 +580,60 @@ becomes `revised` (kept as history: the sheet shows "was: …"), a new one takes
 - **The compactor's** recap keeps what the high-importance thoughts point to; the recap lists the always-on
   thoughts (agenda, pinned, 9–10) in full.
 
-### 5.11 Expectations (settled with the owner)
+### 5.11 Expectations (settled with the owner; v2)
 
 Beliefs used to be confirmable but never surprised. An **expectation** is what a character foresees: what will
 happen next, how someone will behave. When it comes true it reinforces the view behind it; when it doesn't, the
 character is surprised, and the view weakens. Guesses live here instead of in opinions.
 
 - **A thought of kind `expectation`** (same store, tags, `about`, fading), with:
-  - `confidence` 1–10: how sure; 1–2 = no idea, maybe doesn't care (not shown to the character each round);
+  - `confidence` 1–10: how sure; 1–2 = no idea, a guess;
   - `hope`: `hope` (wants it) · `fear` (dreads it) · `neutral` (just foresees it);
   - `importance`: how much it matters to them;
   - `horizon`: `soon` (the next few rounds) · `today` · `later`;
+  - `about`: the #handle of the person whose doing it is about, if any;
   - `basis`: optionally the opinion (or other thought) it comes from (`"t4"`).
-- **Each round** the character's round message lists its open expectations (confidence 3+), and the reply may say
-  how they turned out: `"outcomes": { "t14": "met", "t9": "missed" }`. **The character judges** (settled: its own
-  nature and alignment colour what counts as fulfilled, which is good roleplay).
-- **Effects** (the app; lopsided on purpose, so beliefs correct themselves):
-  - **met**: the basis thought +1 importance (within the caps of §5.7b) and renewed; a hope that came true or a
-    fear that did is noted to the character;
-  - **missed**: the basis thought −2 importance, and the next round message says so: "Surprise: you expected (t14)
-    …; it didn't happen. Rethink t4 if you see it differently." A fear that didn't come true reads as relief, a
-    hope that didn't as disappointment.
-  - closed expectations keep their outcome (`met`, `missed`) in the sheet's history.
-- **Horizon:** `soon` expires after 3 rounds, `today` after 15 rounds or when the in-story day changes, `later`
-  fades by importance like any thought; expired ones close without effect.
-- At most 6 open expectations per character (the oldest least important one closes as expired).
+- **Each round** (and each line of a direct conversation) the character's round message lists its open
+  expectations (from confidence `expectationsShownFrom`, default 1: all of them), and the reply may say how they
+  turned out. **The character judges** (settled: its own nature and alignment colour what counts as fulfilled).
+- **Results:** `met` (it happened) · `partly` (some of it) · `missed` (plainly didn't happen) · `moot` (no longer in
+  question: circumstances changed, it doesn't apply any more). One not mentioned **stays open**: nothing happened
+  about it this round (`open` says the same, explicitly).
+- **Cause**, for one about someone: who made it turn out this way. `them` (the person it was about, by their own
+  choice) · `me` · `circumstance` (chance, someone else, a reason they couldn't help). Unsaid = unclear.
+- **Format:** `"outcomes": [{ "id": "t14", "result": "missed", "cause": "circumstance", "why": "the road was
+  flooded" }]`. Also read: the v1 map `{ "t14": "met" }`, a map to objects, and common words (`true`, `yes`,
+  `came true`, `half`, `wrong`, `didn't happen`, `no longer`, `blame`/`fault` for cause …). An entry the app can't
+  read is told back to the character ("Not read: …").
+- **Valence** (settled: not good-or-bad by result): an outcome is **good** for its owner when a hope came true or a
+  fear didn't, **bad** when a hope didn't or a fear did; `partly` counts half (a partly met hope is half good, a
+  partly met fear half bad); neutral expectations are neither. It is a **surprise** when a missed expectation was
+  held at confidence ≥ `expectationSurpriseAt` (default 7), or a met one at ≤ 10 − that (default 3).
+- **Effects** (the app):
+  - **the basis thought:** met: +`expectationMetRaise` (default 1, within the caps of §5.7b) and renewed; partly:
+    renewed; missed: −`expectationMissDrop` (default 2) and "rethink t4", **unless the cause was `circumstance` or
+    `me`** (empathy: they had a reason; the view stands); moot: nothing.
+  - **variables** (settled: the scenario decides which, §4): a number variable may declare
+    `expectations: { good, bad, surprise }`, signed amounts changed by the app (`system`, range-clamped, no
+    `maxStep`):
+    - character scope: the owner's own value, on good / bad / surprise outcomes (whatever the cause: a hope dashed
+      by bad luck still hurts). E.g. composure `surprise: -1`.
+    - relation scope: the owner's value **toward the person the expectation is about** (only when they have met).
+      `good` and `bad` follow the cause: `them` full, unclear: good full and bad half (rounded toward zero),
+      `circumstance` or `me` none. So trust isn't lost to someone who wasn't at fault, and isn't gained from luck.
+      `surprise` applies in full. E.g. trust `good: 1, bad: -2`.
+  - **the next round message** tells the owner how it turned out, in feelings (relief, disappointment, "as you
+    hoped", "part of what you feared"), what that did to the view behind it and to its variables, and, on a
+    surprise, to let it show in its state. The prompt asks the character to react in the same reply it marks the
+    outcome in (its words and its `state`).
+  - closed expectations keep their result (`met`, `partly`, `missed`, `moot`, `expired`) in the sheet's history.
+- **Horizon,** counted in the rounds **its owner took part in** (was called and replied; dialogue lines don't count,
+  nor rounds away, asleep or in the background): `soon` expires after `expectationSoonRounds` (default 3), `today`
+  after `expectationTodayRounds` (default 15) or when the in-story day changes, `later` fades by importance like
+  any thought. An expired one closes without effect, and its owner is told: "You never found out whether …".
+- At most `expectationsMax` (default 6) open expectations per character (the oldest least important one closes as
+  expired).
+- **Settings** (Story options → Minds engine → Expectations): every number above.
 - The seeder may write one or two; the sheet shows them in their own group, with confidence, hope/fear and
   horizon, all editable.
 
@@ -661,7 +693,7 @@ which had the thought as it was before the hand edit.
 As built, with one change from the sketch below: `variable_defs` stores each definition as Zod-validated JSON
 (`id, story_id, key, sort, def_json`), because the shape differs per type. Later migrations: `013-minds-ties.sql`
 (`character_sheets.concept`, `character_ties`), `014-minds-thoughts-v2.sql` (`thoughts.kind`, `importance`,
-`about`, `renewed_clock_min`, `revises`, `status_turn_id`), `015-minds-met.sql` (`character_met`), `016-undo-slot.sql`, `017-minds-expectations-nature.sql` (`character_sheets.nature`; `thoughts.renewed_turn_index`, `confidence`, `hope`, `horizon`, `basis`), `018-thought-hand-edits.sql` (`thoughts.user_edited_at`, `former_text`, §5.10c), `019-minds-awareness.sql` (`character_sheets.awareness`, doc 10 §5.1f); relation values
+`about`, `renewed_clock_min`, `revises`, `status_turn_id`), `015-minds-met.sql` (`character_met`), `016-undo-slot.sql`, `017-minds-expectations-nature.sql` (`character_sheets.nature`; `thoughts.renewed_turn_index`, `confidence`, `hope`, `horizon`, `basis`), `018-thought-hand-edits.sql` (`thoughts.user_edited_at`, `former_text`, §5.10c), `019-minds-awareness.sql` (`character_sheets.awareness`, doc 10 §5.1f), `020-expectation-rounds.sql` (`thoughts.open_rounds`, §5.11); relation values
 use `variable_values.holder = "<from>><to>"`. Handles are stored without the `#`
 (`marta`) and shown with it (`#marta`). The code: `src/minds/` (rules, pure) and `src/db/stores/mindsStore.ts`.
 

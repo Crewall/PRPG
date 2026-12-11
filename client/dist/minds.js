@@ -246,7 +246,7 @@ export async function openSheetEditor(ctx, objectId) {
 const KINDS = [['agenda', 'Agenda'], ['opinion', 'Opinion'], ['feeling', 'Feeling'], ['note', 'Note'], ['expectation', 'Expectation']];
 const HOPE_OPTS = [['neutral', 'just foresees it'], ['hope', 'hopes for it'], ['fear', 'fears it']];
 const HORIZON_OPTS = [['soon', 'soon'], ['today', 'today'], ['later', 'later']];
-const STATUS_WORD = { revised: 'replaced', faded: 'faded', revoked: 'forgotten', met: 'came true', missed: 'didn\'t happen', expired: 'expired' };
+const STATUS_WORD = { revised: 'replaced', faded: 'faded', revoked: 'forgotten', met: 'came true', partly: 'partly came true', missed: 'didn\'t happen', moot: 'no longer in question', expired: 'ran out' };
 
 /** An expectation's extra fields: how sure, hope or fear, horizon (docs/11 §5.11). */
 function expectationFields(t = {}) {
@@ -445,7 +445,7 @@ const PRESETS = {
     P('Suspicion of you', { key: 'suspicion', label: 'Suspicion of you', type: 'number', min: 0, max: 100, default: 20, maxStep: 20, appliesTo: 'npcs', visibility: 'hidden', changedBy: ['narrator'], description: 'How much they suspect the player character. 0 = none, 100 = certain.', changeGuide: 'Raise on lies, slips or odd behaviour; lower when the player character proves trustworthy.' }),
   ],
   relation: [
-    P('Trust', { key: 'trust', label: 'Trust', type: 'number', min: 0, max: 10, default: 5, maxStep: 2, visibility: 'self', changedBy: ['narrator', 'self'], description: 'How much they trust that person. 0 = expects betrayal, 10 = complete trust.', changeGuide: 'Raise when they keep their word; lower on lies, betrayal or threats.' }),
+    P('Trust', { key: 'trust', label: 'Trust', type: 'number', min: 0, max: 10, default: 5, maxStep: 2, expectations: { good: 1, bad: -2, surprise: 0 }, visibility: 'self', changedBy: ['narrator', 'self'], description: 'How much they trust that person. 0 = expects betrayal, 10 = complete trust.', changeGuide: 'Raise when they keep their word; lower on lies, betrayal or threats.' }),
     P('Affection', { key: 'affection', label: 'Affection', type: 'number', min: 0, max: 10, default: 3, maxStep: 2, visibility: 'self', changedBy: ['narrator', 'self'], description: 'How much they like that person. 0 = loathing, 10 = love.', changeGuide: 'Change it slowly, as kindness or cruelty add up.' }),
     P('Respect', { key: 'respect', label: 'Respect', type: 'number', min: 0, max: 10, default: 5, maxStep: 2, visibility: 'self', changedBy: ['narrator', 'self'], description: 'How highly they rate that person\'s skill and judgement.', changeGuide: 'Raise when they see competence or courage; lower on blunders or cowardice.' }),
     P('Fear', { key: 'fear', label: 'Fear', type: 'number', min: 0, max: 10, default: 0, maxStep: 3, visibility: 'self', changedBy: ['narrator'], description: 'How afraid they are of that person.', changeGuide: 'Raise on threats or shown violence; lower when the threat passes.' }),
@@ -474,7 +474,10 @@ function describeDef(d, people) {
   const see = d.visibility === 'public' ? 'Everyone present sees it' : d.visibility === 'hidden' ? 'Only the narrator knows it' : d.scope === 'relation' ? (d.mutual ? 'Both see it' : 'They see their own') : 'They see it';
   const ch = d.changedBy ?? [];
   const changes = ch.includes('narrator') && ch.includes('self') ? 'they and the narrator change it' : ch.includes('self') ? 'they change it' : ch.includes('narrator') ? 'the narrator changes it' : 'nothing changes it';
-  return `${kind.charAt(0).toUpperCase()}${kind.slice(1)}. ${who} ${see}; ${changes}.`;
+  const fx = d.type === 'number' && d.scope !== 'world' ? d.expectations : null;
+  const sgn = (n) => (n > 0 ? `+${n}` : `${n}`);
+  const moves = fx ? [fx.good ? `${sgn(fx.good)} when one turns out well` : '', fx.bad ? `${sgn(fx.bad)} when one turns out badly${d.scope === 'relation' ? ' by their doing' : ''}` : '', fx.surprise ? `${sgn(fx.surprise)} on a surprise` : ''].filter(Boolean) : [];
+  return `${kind.charAt(0).toUpperCase()}${kind.slice(1)}. ${who} ${see}; ${changes}.${moves.length ? ` Their expectations move it: ${moves.join(', ')}.` : ''}`;
 }
 
 /** A row of toggle buttons; `onPick(value)` on click. */
@@ -527,7 +530,7 @@ function defForm2(d, defs, people, onChange) {
     // Who has it.
     const scopeRow = segmented(SCOPES.map(([v, l]) => [v, l]), d.scope ?? 'character', (v) => {
       const patch = { scope: v };
-      if (v === 'world') { patch.appliesTo = 'all'; patch.mutual = false; patch.changedBy = (d.changedBy ?? []).filter((x) => x !== 'self'); if (d.visibility === 'self') patch.visibility = 'public'; }
+      if (v === 'world') { patch.appliesTo = 'all'; patch.mutual = false; patch.expectations = undefined; patch.changedBy = (d.changedBy ?? []).filter((x) => x !== 'self'); if (d.visibility === 'self') patch.visibility = 'public'; }
       if (v !== 'relation') patch.mutual = false;
       set(patch, true);
     });
@@ -565,6 +568,28 @@ function defForm2(d, defs, people, onChange) {
       return h('label', { class: 'sub', title: blocked ? (d.scope === 'world' ? 'The world has no "they"' : 'They can\'t change what they can\'t see') : '' }, cb, ` ${label}`);
     }));
 
+    // How the holder's expectations move it (docs/11 §5.11): numbers held by characters or between them.
+    const fxRow = d.type === 'number' && d.scope !== 'world' ? (() => {
+      const fxIn = (k, placeholder) => {
+        const el = input(d.expectations?.[k] || '', { type: 'number', step: 'any', placeholder, style: 'width:6em' });
+        el.addEventListener('change', () => {
+          const cur = { good: 0, bad: 0, surprise: 0, ...(d.expectations ?? {}) };
+          const n = Number(el.value);
+          cur[k] = el.value.trim() === '' || !Number.isFinite(n) ? 0 : n;
+          set({ expectations: cur.good || cur.bad || cur.surprise ? cur : undefined });
+        });
+        return el;
+      };
+      return h('div', { class: 'form-row' }, h('span', { class: 'sub' }, 'How their expectations move it ', helpLink('expectations')),
+        h('div', { class: 'row form-grid' },
+          field('Turns out well', fxIn('good', 'e.g. 1')),
+          field('Turns out badly', fxIn('bad', 'e.g. -2')),
+          field('A surprise', fxIn('surprise', 'e.g. -1'))),
+        h('span', { class: 'hint' }, d.scope === 'relation'
+          ? 'Changed toward the person an expectation was about, by the app, when the character says how it turned out. Only for what that person chose: someone with a good reason isn\'t blamed, and luck earns no credit. Leave empty for none.'
+          : 'Changed by the app when the character says how one of its expectations turned out: well (a hope came true, a fear didn\'t), badly, or against what it was sure of. Leave empty for none.'));
+    })() : null;
+
     // More: key, step limit, labelled ranges.
     const bandsIn = input((d.bands ?? []).map((b) => `${b.upTo} ${b.label}`).join(', '), { placeholder: '2 critical, 5 hurt, 10 fine' });
     bandsIn.addEventListener('change', () => set({ bands: bandsIn.value.split(',').map((x) => x.trim().match(/^(-?\d+(?:\.\d+)?)\s+(.+)$/)).filter(Boolean).map((m) => ({ upTo: Number(m[1]), label: m[2].trim() })) }));
@@ -588,6 +613,7 @@ function defForm2(d, defs, people, onChange) {
       h('div', { class: 'form-row' }, h('span', { class: 'sub' }, 'Who has it'), scopeRow, holderRow, mutualBox),
       h('div', { class: 'form-row' }, h('span', { class: 'sub' }, 'Who can see it'), visRow),
       h('div', { class: 'form-row' }, h('span', { class: 'sub' }, 'Who changes it'), changers, h('span', { class: 'hint' }, 'You can always change values yourself in advanced mode.')),
+      fxRow,
       field('What it means (for the AIs)', bindIn(textarea(d.description, 2, { placeholder: 'e.g. Physical condition. 0 = unconscious, 10 = unhurt.' }), 'description')),
       field('When it changes (for the AIs)', bindIn(textarea(d.changeGuide, 2, { placeholder: 'e.g. Lower by 1–4 when hurt; raise when treated or rested.' }), 'changeGuide')),
       more);

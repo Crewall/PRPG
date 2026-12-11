@@ -261,6 +261,7 @@ function rowToThought(r: Row, tags: string[]): Thought {
     hope: (r.hope as Thought['hope']) ?? null,
     horizon: (r.horizon as Thought['horizon']) ?? null,
     basis: (r.basis as string) ?? null,
+    openRounds: r.open_rounds == null ? 0 : Number(r.open_rounds),
     userEditedAt: r.user_edited_at == null ? null : Number(r.user_edited_at),
     formerText: (r.former_text as string) ?? null,
     revokedTurnId: (r.revoked_turn_id as string) ?? null,
@@ -390,6 +391,13 @@ export function createThoughtStore(db: Db) {
 
     setPinned(thoughtId: string, pinned: boolean): void {
       db.prepare(`UPDATE thoughts SET pinned = ?, updated_at = ? WHERE id = ?`).run(pinned ? 1 : 0, Date.now(), thoughtId);
+    },
+
+    /** Its owner took part in one more round (expectations still open and written before this round; docs/11 §5.11). */
+    countRound(storyId: string, owner: string, turnId: string | null): void {
+      db.prepare(
+        `UPDATE thoughts SET open_rounds = open_rounds + 1 WHERE story_id = ? AND owner = ? AND status = 'active' AND kind = 'expectation' AND created_turn_id IS NOT ?`,
+      ).run(storyId, owner, turnId);
     },
 
     /** Shown to its owner this round. (Being shown doesn't renew it: only something happening does, docs/11 §5.7.) */
