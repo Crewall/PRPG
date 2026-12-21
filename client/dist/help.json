@@ -13,6 +13,12 @@
     "body": "Sending nothing means \"continue\" or \"I wait\": the story moves on without you acting. A new story opens itself this way. In a conversation, it ends the conversation."
   },
   {
+    "id": "draft",
+    "group": "Playing",
+    "title": "Your unsent message is kept",
+    "body": "What you have typed but not sent is kept for each story in this browser. Leave the story, reload the page, or have the phone close the tab, and it is back in the message box when you return. It is cleared once the message is sent."
+  },
+  {
     "id": "round",
     "group": "Playing",
     "title": "What a round is",
