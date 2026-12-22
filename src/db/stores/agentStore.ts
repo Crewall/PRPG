@@ -1,4 +1,5 @@
 import type { Db, Row } from '../db.ts';
+import { nextRowid } from '../db.ts';
 import { id } from '../../util/id.ts';
 import { estimateTokens } from '../../util/tokens.ts';
 import type { AgentMessage, AgentSession, SessionState } from '../../domain.ts';
@@ -65,8 +66,8 @@ export function createAgentStore(db: Db) {
       const now = Date.now();
       const msgId = id();
       db.prepare(
-        `INSERT INTO agent_messages (id, session_id, turn_id, role, content, pinned, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO agent_messages (rowid, id, session_id, turn_id, role, content, pinned, created_at, updated_at)
+         VALUES (${nextRowid('agent_messages')}, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(msgId, sessionId, msg.turnId ?? null, msg.role, msg.content, msg.pinned ? 1 : 0, now, now);
       return rowToMessage(db.prepare(`SELECT * FROM agent_messages WHERE id = ?`).get<Row>(msgId)!);
     },

@@ -202,6 +202,7 @@ async function renderPlay(storyId) {
       else forced.add(id);
       refreshSceneHeader(); if (activeTab === 'cast') renderDrawer();
     },
+    branch: (turnId) => branchFrom(turnId),
     refresh: () => { refreshSceneHeader(); if (activeTab === 'cast' || activeTab === 'pov') renderDrawer(); },
   };
   // How the box will be read (Minds): said / tried / note — and the syntax when it is empty. Hidden until the
@@ -924,9 +925,26 @@ async function renderPlay(storyId) {
         disabled: redoable ? null : true,
         onclick: () => regenerate(turnId),
       }, '↻'));
+      // Branch: a separate copy of the story up to this reply (docs/10 §10e).
+      if (story.settings?.engine === 'minds') {
+        tools.append(h('button', {
+          class: 'link branch-tool',
+          title: opts.branchable !== false ? 'Branch from here: a separate copy of the story up to this reply' : 'This round is from before every round was saved: it can\'t be branched',
+          disabled: opts.branchable !== false ? null : true,
+          onclick: () => branchFrom(turnId),
+        }, '🌿'));
+      }
     }
     b.append(textEl, tools);
     return b;
+  }
+  async function branchFrom(turnId) {
+    if (busy) { addStatus('(the storyteller is still working — wait or press Stop)'); return; }
+    if (!confirm('Branch from here?\n\nA separate copy of the story up to this reply is made and opened. This story stays exactly as it is.')) return;
+    try {
+      const r = await api.post(`/api/stories/${storyId}/turns/${turnId}/branch`);
+      location.hash = `/play/${r.id}`;
+    } catch (e) { alert('could not branch: ' + e.message); }
   }
   function editMessage(bubble, textEl, turnId, field, cls) {
     const ta = h('textarea', { rows: '4' }); ta.value = textEl.textContent;
@@ -1096,7 +1114,7 @@ async function renderPlay(storyId) {
     if (first < 0) return;
     const later = new Set(all.slice(first).map((el) => el.dataset?.turn).filter((id) => id && id !== turnId));
     if (ask && !confirm(later.size
-      ? `Write this reply again?\n\nThe ${later.size} later turn${later.size > 1 ? 's' : ''} after it ${later.size > 1 ? 'are' : 'is'} removed too, and the story continues from the new reply. Nothing replaced is kept.`
+      ? `Write this reply again?\n\nThe ${later.size} later turn${later.size > 1 ? 's' : ''} after it ${later.size > 1 ? 'are' : 'is'} removed too, and the story continues from the new reply. Nothing replaced is kept: to keep it, 🌿 branch first.`
       : 'Write this reply again?\n\nThe current reply is replaced by a new one (it is not kept).')) return;
     const text = transcript.querySelector(`.bubble.player[data-turn="${turnId}"] .msg-text`)?.textContent
       ?? transcript.querySelector(`.bubble.player[data-turn="${turnId}"]`)?.firstChild?.textContent ?? '';
@@ -1131,7 +1149,7 @@ async function renderPlay(storyId) {
     // Redraws can overlap (an action's own and the server event's): only the latest one renders.
     const gen = ++redrawGen;
     try {
-      const turns = await api.get(`/api/stories/${storyId}/turns`);
+      const turns = await api.get(`/api/stories/${storyId}/turns?limit=5000`);
       if (gen !== redrawGen) return;
       transcript.replaceChildren();
       pendingPlayerBubble = null;
@@ -1143,7 +1161,7 @@ async function renderPlay(storyId) {
           if (failed) b.classList.add('failed');
           transcript.append(b);
         }
-        if (t.narration && !failed) { transcript.append(messageBubble('narration', t.narration, t.id, 'narration', { redoable: t.redoable || t.id === turns.at(-1)?.id })); }
+        if (t.narration && !failed) { transcript.append(messageBubble('narration', t.narration, t.id, 'narration', { redoable: t.redoable || t.id === turns.at(-1)?.id, branchable: t.branchable })); }
       }
       const tail = turns.at(-1);
       lastTurn = tail ? { id: tail.id, status: tail.status, playerInput: tail.playerInput } : null;

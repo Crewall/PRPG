@@ -1,4 +1,5 @@
 import type { Db, Row } from '../db.ts';
+import { nextRowid } from '../db.ts';
 import { id } from '../../util/id.ts';
 import { VariableDef } from '../../minds/variables.ts';
 import type { ChangeOutcome, VariableValue } from '../../minds/variables.ts';
@@ -191,8 +192,8 @@ export function createVariableStore(db: Db) {
       for (const o of outcomes) {
         const c = o.proposal.change;
         db.prepare(
-          `INSERT INTO variable_changes (id, story_id, turn_id, holder, def_key, old_json, new_json, op_json, by, result, reason, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO variable_changes (rowid, id, story_id, turn_id, holder, def_key, old_json, new_json, op_json, by, result, reason, created_at)
+           VALUES (${nextRowid('variable_changes')}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ).run(
           id(),
           storyId,

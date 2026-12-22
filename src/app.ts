@@ -10,6 +10,7 @@ import { createJobStore } from './db/stores/jobStore.ts';
 import { createMemoryStore } from './db/stores/memoryStore.ts';
 import { createSuggestionStore } from './db/stores/suggestionStore.ts';
 import { createSnapshotStore } from './db/stores/snapshotStore.ts';
+import { createBranchStore } from './db/stores/branchStore.ts';
 import { createNpcProfileStore } from './db/stores/npcProfileStore.ts';
 import { createUsageStore } from './db/stores/usageStore.ts';
 import { createSheetStore, createVariableStore, createThoughtStore, createNameStore, createTieStore, createMetStore } from './db/stores/mindsStore.ts';
@@ -74,6 +75,7 @@ export function createApp(config: Config, opts: { driverFactory?: DriverFactory;
   const memory = createMemoryStore(db);
   const suggestions = createSuggestionStore(db);
   const snapshots = createSnapshotStore(db);
+  const branches = createBranchStore(db);
   const npcProfiles = createNpcProfileStore(db);
   const usage = createUsageStore(db);
   const sheets = createSheetStore(db);
@@ -97,7 +99,7 @@ export function createApp(config: Config, opts: { driverFactory?: DriverFactory;
   });
   const contexts = createContextBuilder({ stories, summaries, memory, npcProfiles, verbosityOverride: () => settingsService.verbosityOverride() });
   const pipeline = new TurnPipeline({
-    stories, agents, threadLog, jobs, memory, summaries, snapshots, npcProfiles, registry, contexts, events, rng: opts.rng,
+    stories, agents, threadLog, jobs, memory, summaries, snapshots, branches, npcProfiles, registry, contexts, events, rng: opts.rng,
     db, sheets, variables, thoughts, names, ties, met, threads, verbosityOverride: () => settingsService.verbosityOverride(),
   });
 

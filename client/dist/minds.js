@@ -759,6 +759,7 @@ export async function renderCastTab(ctx, body) {
   fill(body, 
     h('div', { class: 'row', style: 'gap:8px; flex-wrap:wrap; margin-bottom:8px' },
       h('button', { class: 'small', onclick: () => openScenarioEditor(ctx) }, '⚙ Scenario variables'),
+      h('button', { class: 'small', title: 'Every value, round by round', onclick: () => openHistory(ctx) }, '📈 History'),
       h('button', { class: 'small', onclick: () => openAddCharacter(ctx) }, '+ Add character'), helpLink(adv ? 'advanced' : 'cast-bar')),
     view.world.length ? h('div', { class: 'mem-card world' }, h('div', { class: 'mem-head' }, h('b', {}, 'The world'), h('span', { class: 'sub' }, view.world.map((v) => `${v.label}: ${v.display}`).join(' · ')))) : null,
     h('h4', { class: 'sub' }, 'Here'), ...here.map(card),
@@ -767,6 +768,42 @@ export async function renderCastTab(ctx, body) {
     adv ? h('details', {}, h('summary', { class: 'sub' }, "The narrator's notes"), thoughtsEditor(ctx, 'narrator')) : null,
     adv ? changeLog(ctx) : null,
   );
+}
+
+// ---- History: every value, round by round (docs/10 §10d) ----
+
+let historyGroup = 'world';
+
+export async function openHistory(ctx) {
+  let data;
+  try { data = await api.get(`/api/stories/${ctx.storyId}/history${ctx.advanced() ? '?advanced=1' : ''}`); } catch (e) { alert(e.message); return; }
+  const out = h('div', { class: 'history-out' });
+  if (!data.groups.some((g) => g.id === historyGroup)) historyGroup = data.groups[0]?.id;
+  const sel = select(data.groups.map((g) => [g.id, g.label]), historyGroup);
+  const show = () => {
+    const g = data.groups.find((x) => x.id === historyGroup);
+    if (!g || !data.rounds.length) { fill(out, h('div', { class: 'empty' }, 'Nothing recorded yet.')); return; }
+    const rows = [...data.rounds].reverse().map((r, i, all) => {
+      const before = all[i + 1]?.cells[g.id];
+      return h('tr', { class: r.rebuilt ? 'rebuilt' : '' },
+        h('td', { class: 'sub' }, String(r.index + 1)),
+        h('td', { class: 'sub', title: r.location || '' }, r.time || '—'),
+        ...g.columns.map((c) => {
+          const cell = r.cells[g.id][c.key];
+          // What changed since the round before stands out.
+          const changed = before && (before[c.key]?.text ?? null) !== (cell?.text ?? null);
+          return h('td', { class: cell ? (changed ? 'changed' : '') : 'sub' }, cell ? cell.text : 'N/A');
+        }),
+        h('td', {}, h('button', { class: 'link', title: 'Branch from here: a separate copy of the story up to this round', ...(ctx.busy() ? { disabled: true } : {}), onclick: () => { m.close(); ctx.branch(r.turnId); } }, '🌿')));
+    });
+    fill(out, h('div', { class: 'history-scroll' }, h('table', { class: 'vars history' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Round'), h('th', {}, 'Story time'), ...g.columns.map((c) => h('th', {}, c.label)), h('th', {}, ''))),
+      h('tbody', {}, ...rows))),
+      data.rounds.some((r) => r.rebuilt) ? h('div', { class: 'sub' }, 'Faded rounds are from before every round was recorded: rebuilt from the change log.') : null);
+  };
+  sel.addEventListener('change', () => { historyGroup = sel.value; show(); });
+  const m = modal('History', h('div', { class: 'row', style: 'gap:8px; align-items:center; margin-bottom:8px' }, sel, helpLink('history')), out);
+  show();
 }
 
 // ---- Adding a character by hand (docs/11 §2.2) ----

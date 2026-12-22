@@ -10,6 +10,7 @@ import type { MindsDeps } from '../minds/service.ts';
 import { wordCount } from '../minds/text.ts';
 import { AWARENESS, PLACES, awarenessNote, leftNote } from '../minds/presence.ts';
 import type { Place } from '../minds/presence.ts';
+import { historyTable } from '../minds/history.ts';
 import { setTie } from '../minds/ties.ts';
 import { buildCharacterCall, buildNarratorCall, characterVariableLines, hereFromScene, narratorVariableLines, queueForCharacter, queueForNarrator, tellOfHandEdit, NARRATOR_OWNER } from '../minds/builders.ts';
 import type { ThreadDeps } from '../minds/builders.ts';
@@ -156,6 +157,13 @@ export async function registerMindsRoutes(server: FastifyInstance, app: App): Pr
     const { id } = req.params as { id: string };
     if (!storyOr404(id, reply)) return { error: 'story not found' };
     return mindsView(deps, id, viewerOf(id, req.query));
+  });
+
+  // Every round's values, for looking back (docs/10 §10d): what the player may see, or everything in advanced mode.
+  server.get('/api/stories/:id/history', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!storyOr404(id, reply)) return { error: 'story not found' };
+    return historyTable(deps, app.db, id, viewerOf(id, req.query));
   });
 
   const SheetBody = z.object({

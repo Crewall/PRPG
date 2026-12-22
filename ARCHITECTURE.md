@@ -61,8 +61,9 @@ src/
     settingsService.ts  runtime settings in the DB: connections, models, tiers, role → tier map, prompts, style,
                         performance; migration from the old per-role shape
   db/
-    db.ts, migrations/001–010.sql, stores/*.ts (one store per table group)
+    db.ts, migrations/*.sql, stores/*.ts (one store per table group)
     stores/mindsStore.ts   Minds: character sheets, variables (defs, values, change log), thoughts
+    stores/snapshotStore.ts, branchStore.ts  the state before every round (gzipped); a copy of a story up to a round
     stores/threadStore.ts  Minds: append-only threads on agent_messages (log, pending, recap, compaction flags)
   minds/                Minds engine (docs/10–11)
     round.ts            the round: gate → characters → narrator → block → one commit (and the dialogue wrap-up)
@@ -78,7 +79,10 @@ src/
     thoughts.ts         kinds and importance, remember/revise preparation, fading, recall selection, tag mentions
     places.ts           places and things: matching the narrator's names to what exists, the narrator's list
     focus.ts            how much each character says: focus tiers, limits, holding a reply to them
-    presence.ts         who can perceive: awake / asleep / unconscious, the notes for waking and falling asleep
+    presence.ts         awake / asleep / unconscious; here / nearby / away; reading the roll call
+    said.ts             the dialogue as it stands in the prose, against what was declared
+    record.ts           the record check: one light call fills what the round block left out
+    history.ts          the record of every round: taking it, the table, rebuilding older rounds
     text.ts             handles, tag normalization, word limits
     templates.ts        scenario templates
     service.ts          the operations with I/O: apply changes, thought ops, create characters, views
@@ -106,9 +110,10 @@ the stories that already use them, marked *legacy*, until they are deleted (M9).
 **Every engine, before a new turn:** a failed, stopped or interrupted attempt at the end of the story is undone
 from its snapshot first, so its message can't linger while the AIs never saw it. **Regenerate / Retry**
 (`turn.retry`, ↻ on every reply) undoes a turn — an earlier one takes every later turn with it — and runs it again
-with the same message and options (only turns that still have a snapshot: the last 16); **Edit** (rewind) undoes
+with the same message and options (only turns that still have a snapshot: all of a Minds story's, the last 16 of a legacy one); **Edit** (rewind) undoes
 the last one and returns the message. Both say which turn the page considers the last; if the story moved on, the
-server refuses (409) rather than undo the wrong turns.
+server refuses (409) rather than undo the wrong turns. **Branch** (🌿, `TurnPipeline.branch`, Minds only) makes a separate
+copy of the story as it stood after a round (doc 10 §10e).
 
 ### Classic engine (legacy)
 
@@ -156,12 +161,17 @@ server refuses (409) rather than undo the wrong turns.
 2. **Direction** (doc 10 §5.1b): whom the player's words are meant for — a rule (one person present, someone named
    or described, a reply to who just spoke) or the director (Light tier). With a direction, those spoken to act
    (plus who'd react, the spotlight, forced ones); without one, the gate picks: forced, the narrator's spotlight,
-   first appearance, mentioned by the player, acted last round (capped). Everyone hears where the words went.
-   Someone asleep or unconscious is never called, hears nothing and gets no brief (doc 10 §5.1f).
+   first appearance, mentioned by the player, a reason of its own (doc 10 §5.1h; capped). Everyone hears where the words went.
+   Someone asleep or unconscious is never called, hears nothing and gets no brief (doc 10 §5.1f);
+   someone nearby only acts when called out to, spotlighted or forced (§5.1g).
 3. Called characters declare in parallel, each on its own **persistent thread** (Medium tier): their pending
-   briefs, the player's words "right now", their sheet, recalled thoughts. Replies are stored byte-exact.
+   briefs, the player's words "right now", their sheet, their agenda and the thoughts the moment touches, which they review
+   (doc 11 §5.12). They may pass. Replies are stored byte-exact.
 4. The narrator (Heavy tier) streams the prose; the fenced round block that follows is never shown. A missing
-   or broken block goes to the distributor (Light tier), then to plain briefs.
+   or broken block goes to the distributor (Light tier), then to plain briefs. The narrator shapes what
+   the characters bring into one scene (doc 10 §5.2b); the block holds the dialogue as written (`said`), the roll call
+   (`roll`) and every world variable (`world`). What of these it left out is read from the prose by one light call
+   (§5.3, `record.ts`).
    **Review** (doc 10 §10c, `minds.reviewReplies`, advanced mode): the round stops here when the client asks; the
    turn waits with status `review` and `meta.review` (the narrator's reply, the characters' raw replies, direction,
    order). `POST …/turns/:turnId/accept` (`TurnPipeline.acceptReply`) replays the round from those outputs, with
@@ -171,7 +181,8 @@ server refuses (409) rather than undo the wrong turns.
    §5.11), cast and scene changes, variable and state changes by
    the rules, the narrator's notes, names learned (from speech heard, the prose for the player, the block's
    `names`), ties (a newcomer's `cast.enter.ties`, the block's `ties`), each character's brief (names it doesn't
-   know replaced by handles) plus the exact words it heard, the clock, the turn. Briefs that say he/she without a
+   know replaced by handles) plus the exact words as they stand in the prose, the clock, the turn. Afterwards the
+   round's values are kept in `meta.record` (doc 10 §10d; no AI sees it). Briefs that say he/she without a
    #handle, or tell a character what it thinks, are delivered and the narrator is reminded next round.
 6. New characters (and present ones whose mind still isn't written) get a `minds_seed` job; threads over their
    threshold get a `minds_compact` job. No scribes run. Until its seed lands, a newcomer plays from the narrator's
@@ -217,13 +228,14 @@ over drama, physics not morals") → the engine rolls a hidden d100 → `outcome
 | `story_summaries` | scene summaries and the story digest |
 | `memory_suggestions` | merge/contradiction inbox for the user |
 | `npc_profiles` | NPC Story Mode: personality + notes per character (also the classic engine's prose portrait) |
-| `turn_snapshots` | pre-turn copy of mutable state, last 16 per story (rewind, edit, regenerate) |
+| `turn_snapshots` | pre-turn copy of mutable state, gzipped: every round of a Minds story, the last 16 of a legacy one (rewind, edit, regenerate, branch) |
+| `rowid_floors` | the highest row number ever deleted from messages and changes: numbers are never reused, snapshots rely on it |
 | `jobs` | background work queue (`not_before`: backoff between attempts) |
 | `settings` | runtime settings (`runtimeConfig`), seeded from `config.json` on first boot |
 | `rules` | unused (the overseer was never built) |
-| `character_sheets` | Minds: description, the narrator's hand-over (`concept`), appearance, pronouns, known-as, one-sentence state, awareness (awake / asleep / unconscious), player flag, tier override |
+| `character_sheets` | Minds: description, the narrator's hand-over (`concept`), appearance, pronouns, known-as, one-sentence state, awareness (awake / asleep / unconscious), nearby and whereabouts, player flag, tier override |
 | `variable_defs` / `variable_values` / `variable_changes` | Minds: scenario variables (Zod JSON), values per holder or 'world', every attempted change |
-| `thoughts` / `thought_tags` | Minds: self-written memories: kind (agenda / opinion / feeling / note / expectation), importance 1–10 that fades, subject, tags; active / revoked / revised / faded, and for expectations met / partly / missed / moot / expired with `open_rounds` (the rounds its owner took part in, doc 11 §5.11); hand edits marked (`user_edited_at`, kept across rewinds) |
+| `thoughts` / `thought_tags` | Minds: self-written memories: kind (agenda / opinion / feeling / note / expectation), importance 1–10 that fades, subject, tags; active / revoked / revised / done / displaced / faded, and for expectations met / partly / missed / moot / expired with `open_rounds` (the rounds its owner took part in, doc 11 §5.11); hand edits marked (`user_edited_at`, kept across rewinds) |
 | `character_met` | Minds: pairs of characters who have met (relation variables exist for them) |
 | `undo_slots` | one Revert step per story: the full state saved before a regenerate, Edit, remove or edit |
 | `name_knowledge` | Minds: who knows whose name (viewer → subject) |
@@ -276,11 +288,11 @@ jobs are requeued on boot), and report failures on the bus (shown as one quiet l
 
 ## 7. API and events (summary; the full list is in `src/api/http.ts`)
 
-- **Stories:** CRUD, randomize premise, turns (list, edit, delete, accept a reply waiting for review), rewind, new scene, summaries, failed jobs.
+- **Stories:** CRUD, randomize premise, turns (list, edit, delete, accept a reply waiting for review, branch), rewind, new scene, summaries, failed jobs.
 - **Memory:** objects and facts CRUD, merge, knowledge links, maintenance, rescan, suggestions, "look at".
 - **Characters:** promote, demote, enter by name, rebuild mind, NPC profiles, NPC knowledge, player interview.
 - **Minds** (`src/api/mindsRoutes.ts`): scenario variable definitions, templates and a preview of how the AIs read
-  them, character sheets (normal or `?advanced=1` view, pronouns included), values, change log, thoughts, and
+  them, character sheets (normal or `?advanced=1` view, pronouns included), values, change log, `history` (every value by round), thoughts, and
   POV: a mind's thread and its exact next/last prompt.
 - **Settings:** config (masked keys) for connections / models / tiers / roles, per-connection test, model listing
   (with caps from OpenRouter metadata), OpenRouter credits and free-model limits, requests today, prompts, seeds,
@@ -300,7 +312,7 @@ the call waits), `thread.activity` (live agent status bar).
 
 ```bash
 npm install
-npm test            # Vitest, 328 tests, deterministic — fake and replay LLM drivers, no network
+npm test            # Vitest, 351 tests, deterministic — fake and replay LLM drivers, no network
 npm run typecheck   # tsc --noEmit
 npm start           # http://127.0.0.1:7777 (needs config.json)
 npm run smoke       # live check against each configured provider (needs real keys)
@@ -315,7 +327,7 @@ in that style.
 - The Anthropic driver always sends `temperature` and prefills `{` for JSON; current Claude models reject both
   (fix planned as M1b, low priority).
 - Classic and NPC Story Mode rebuild prompts every turn, so provider caches rarely hit (Minds threads fix this).
-- Minds: dialogue is manual only (automatic mode is a TODO); Retry replaces the last reply (no branching yet); switching a legacy story to Minds keeps the
+- Minds: dialogue is manual only (automatic mode is a TODO); ↻ replaces a reply (🌿 branches into a separate copy; no alternatives within one story); switching a legacy story to Minds keeps the
   transcript but the minds start fresh (doc 10 §14).
 - The legacy engines' code (classic pipeline, NPC Story Mode, scribes, memory maintenance, overseer, planner) is
   still in the tree until M9.

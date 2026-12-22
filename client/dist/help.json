@@ -40,7 +40,20 @@
     "id": "edit-rewind",
     "group": "Playing",
     "title": "Retry, edit, undo and Revert",
-    "body": "↻ on any reply writes it again (for an earlier reply, every turn after it goes too). Edit (below Send) takes back the last exchange and puts your message back in the box. × on the last exchange removes it completely, as if it never happened; ✎ on your last message edits and resends it; ✎ on the last reply changes the story itself: the characters are told what your edited text says. After any of these, ↶ Revert (above the box) brings back exactly what was there before, memories and all — once; a new message ends the chance. Older messages: × and ✎ change only the transcript (the characters remember what happened), and Revert can bring them back too. When a turn fails, your message is marked \"not delivered\": ↻ Retry sends it again, Discard drops the attempt. ⧉ copies a message."
+    "body": "↻ on any reply writes it again (for an earlier reply, every turn after it goes too; to keep them, 🌿 branch first). Edit (below Send) takes back the last exchange and puts your message back in the box. × on the last exchange removes it completely, as if it never happened; ✎ on your last message edits and resends it; ✎ on the last reply changes the story itself: the characters are told what your edited text says. After any of these, ↶ Revert (above the box) brings back exactly what was there before, memories and all — once; a new message ends the chance. Older messages: × and ✎ change only the transcript (the characters remember what happened), and Revert can bring them back too. When a turn fails, your message is marked \"not delivered\": ↻ Retry sends it again, Discard drops the attempt. ⧉ copies a message."
+  },
+  {
+    "id": "branch",
+    "group": "Playing",
+    "title": "Branch: continue from an earlier round",
+    "body": "🌿 under a reply makes a separate copy of the story up to that reply and opens it. Everything is as it was at that moment: values, places, what everyone remembers. The original story stays as it is, and the two share nothing afterwards. The copy is called \"… (branch, round 12)\"; rename it in Story options. Rounds played before this version saved only their last 16, so older ones may not be available.",
+    "example": "You wonder what would have happened if you had paid: 🌿 on the reply before, and try it in the copy."
+  },
+  {
+    "id": "history",
+    "group": "Playing",
+    "title": "History: every value, round by round",
+    "body": "Cast tab → 📈 History shows how each variable stood after every round, with the story time; what changed is highlighted, and N/A means it didn't exist yet. Pick the world, a character or a pair. In advanced mode you also see hidden values, states, and where everyone was. It is only for you: characters and the narrator get the latest values, never this list."
   },
   {
     "id": "cast-bar",

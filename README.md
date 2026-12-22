@@ -54,7 +54,7 @@ supplies. It runs as a local web server, light enough for **Android via Termux**
   cards with Talk and Act next round, your own character, advanced mode with sheet editing and a POV view, the
   scenario variable editor, the **?** help panel) and M8 (the old engines retired) ✅ built — **every new story is
   a Minds story**. Since then: names are learned (strangers stay unnamed, for you and for every mind), a director
-  works out whom you are talking to (only they answer), ↻ regenerates any recent reply, a failed turn offers Retry
+  works out whom you are talking to (only they answer), ↻ regenerates any reply, a failed turn offers Retry
   or Discard, and overloaded providers are ridden out (waits, a fallback model per tier, quiet notices). New
   characters arrive whole: the narrator hands over who they are and how they are related to others (ties), and
   their mind is written from that, from what they perceived and from who is around them. Characters keep an
@@ -70,8 +70,12 @@ supplies. It runs as a local web server, light enough for **Android via Termux**
   falls when someone chose to let them down (variables you mark move with expectations; every number is in Story
   options). General Settings are reachable from inside a story (⚙ Story → ⚙ General settings). You can add a major character yourself (+ Add character in the
   Cast tab); the narrator brings them in. On Android, Back closes an open dialog or the side panel first. After an
-  update, a banner says whether to reload the page or restart the server. A character's card has a Here switch and
-  Awake / Asleep / Unconscious: someone asleep or knocked out hears nothing and can't act until they wake.
+  update, a banner says whether to reload the page or restart the server. The narrator calls the roll every
+  round (who is here, nearby or away, awake or not; also settable on a character's card): someone asleep or knocked
+  out hears nothing and can't act until they wake. Characters act when they have a reason to, may pass, and what they
+  bring is shaped into one scene; everyone remembers what the text says. They review their goals and thoughts each
+  round. World variables are stated every round. Every round is kept: 📈 History shows each value round by round, and
+  🌿 under a reply branches the story into a separate copy from there.
 
 ## Running it
 

@@ -56,8 +56,15 @@ is right.
     brief and are never called; `src/minds/presence.ts`); general Settings from inside a story (Story options);
     review each reply before it is applied (advanced mode,
     `minds.reviewReplies`; the round waits in status `review` until ✓ Accept, edited or not; doc 10 §10c);
-  - 328 passing tests.
-- **Designed, not built:** branching retries, converting legacy stories, the interviewer for Minds, automatic
+  - the roll call every round: here / nearby / away, awake or not, state, applied the same round
+    (`src/minds/presence.ts`), with one light call for what the round block left out (`src/minds/record.ts`);
+    characters act only with a reason and may pass (`src/minds/gate.ts`); the narrator shapes what they bring into one
+    scene, and everyone remembers the dialogue as it stands in the prose (`said`, `src/minds/said.ts`; doc 10
+    §5.1g–5.3); thoughts reviewed every round, agenda of 4 (doc 11 §5.12); world variables stated every round (§4.10);
+  - every round kept: snapshots of all rounds, a record of every value (📈 History, `src/minds/history.ts`), and 🌿
+    branching into a separate copy (`src/db/stores/branchStore.ts`; doc 10 §10d–10e);
+  - 351 passing tests.
+- **Designed, not built:** graphs of the round record, converting legacy stories, the interviewer for Minds, automatic
   dialogue mode, referee + dice for special cases (doc 10 §14).
 
   Build order: doc 10 §13. M1–M8 are done. Next: M9 (delete the legacy engines) only on the owner's go-ahead.
