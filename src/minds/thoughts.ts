@@ -8,11 +8,13 @@ import { formatGameClock } from '../util/gameClock.ts';
 
 export const MAX_TAGS = 6;
 export const MAX_THOUGHT_WORDS = 40;
-export const MAX_REMEMBER_PER_REPLY = 3;
-export const MAX_REVISE_PER_REPLY = 3;
-export const MAX_FORGET_PER_REPLY = 5;
+export const MAX_REMEMBER_PER_REPLY = 5;
+export const MAX_REVISE_PER_REPLY = 10;
+export const MAX_FORGET_PER_REPLY = 10;
+/** How many related thoughts already in the thread are shown again for review each round (docs/11 §5.12). */
+export const MAX_REVIEW = 8;
 /** Active agenda items per character (docs/11 §5.6). */
-export const MAX_AGENDA = 3;
+export const MAX_AGENDA = 4;
 /** From this importance a thought never fades (docs/11 §5.7). */
 export const NEVER_FADES = 8;
 /** From this importance a thought is always on its owner's mind, like a pinned one. */
@@ -189,7 +191,53 @@ export const ReviseOp = z.object({
 });
 export type ReviseOp = z.infer<typeof ReviseOp>;
 
-export type ThoughtStatus = 'active' | 'revoked' | 'revised' | 'faded' | 'met' | 'partly' | 'missed' | 'moot' | 'expired';
+// ---- The review (docs/11 §5.12) ----
+
+export const VERDICTS = ['keep', 'change', 'done', 'drop'] as const;
+export type Verdict = (typeof VERDICTS)[number];
+export interface ReviewEntry {
+  id: string;
+  verdict: Verdict;
+  text?: string;
+  importance?: unknown;
+}
+
+/** A verdict as a model may write it ("reworded", "achieved", "obsolete"); undefined when it means none of them. */
+export function normalizeVerdict(raw: unknown): Verdict | undefined {
+  const s = String(raw ?? '').trim().toLowerCase();
+  if (/^(keep|kept|same|unchanged|still|stays?|ok|hold|holds)\b/.test(s)) return 'keep';
+  if (/^(chang|reword|revis|updat|rais|lower|edit|adjust|more|less)/.test(s)) return 'change';
+  if (/^(done|achiev|complet|finish|fulfil|accomplish|settled|resolved)/.test(s)) return 'done';
+  if (/^(drop|forg[eo]t|remov|obsolete|delet|abandon|wrong|irrelevant|let go|discard)/.test(s)) return 'drop';
+  return undefined;
+}
+
+/**
+ * A reply's `review`: a list of { id, verdict, text?, importance? }, or a map { "t3": "keep", "t5": { … } }.
+ * Entries that name no thought or no readable verdict are left out (an unmarked thought is kept).
+ */
+export function parseReview(raw: unknown): ReviewEntry[] {
+  const entries: Record<string, unknown>[] = Array.isArray(raw)
+    ? raw.filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
+    : raw && typeof raw === 'object'
+      ? Object.entries(raw).map(([id, v]) => (v && typeof v === 'object' ? { id, ...(v as Record<string, unknown>) } : { id, verdict: v }))
+      : [];
+  const out: ReviewEntry[] = [];
+  const seen = new Set<number>();
+  for (const e of entries) {
+    const seq = parseThoughtHandle(e.id);
+    if (seq === undefined || seen.has(seq)) continue;
+    const text = typeof e.text === 'string' && e.text.trim() ? e.text : undefined;
+    const changes = text !== undefined || (e.importance !== undefined && e.importance !== null);
+    const verdict = normalizeVerdict(e.verdict) ?? (changes ? 'change' : undefined);
+    if (!verdict) continue;
+    seen.add(seq);
+    out.push({ id: `t${seq}`, verdict, ...(text !== undefined ? { text } : {}), ...(e.importance != null ? { importance: e.importance } : {}) });
+  }
+  return out;
+}
+
+export type ThoughtStatus = 'active' | 'revoked' | 'revised' | 'faded' | 'done' | 'displaced' | 'met' | 'partly' | 'missed' | 'moot' | 'expired';
 
 export interface Thought {
   id: string;
@@ -347,7 +395,7 @@ export interface RenderOpts {
 
 /**
  * "t12 · Day 2, 19:40 · opinion of #agnes, 7/10 [caseworker] She says what the file says." (docs/11 §5.9)
- * Agenda: "t3 · agenda [kettle] Get the kettle." A note: "t9 · Day 1, 08:10 · 5/10 [kettle] …".
+ * Agenda: "t3 · agenda, 7/10 [kettle] Get the kettle." A note: "t9 · Day 1, 08:10 · 5/10 [kettle] …".
  */
 export function renderThought(t: Pick<Thought, 'seq' | 'tags' | 'text'> & Partial<Pick<Thought, 'kind' | 'importance' | 'createdClockMin' | 'confidence' | 'hope' | 'horizon'>>, opts: RenderOpts = {}): string {
   const when = t.createdClockMin != null ? ` · ${formatGameClock(t.createdClockMin)}` : '';
@@ -355,7 +403,7 @@ export function renderThought(t: Pick<Thought, 'seq' | 'tags' | 'text'> & Partia
   const imp = opts.current ?? t.importance;
   const about = opts.aboutHandle ? `#${opts.aboutHandle}` : '';
   let label = '';
-  if (kind === 'agenda') label = ' · agenda';
+  if (kind === 'agenda') label = ` · agenda${imp !== undefined ? `, ${imp}/10` : ''}`;
   else if (kind === 'expectation') {
     const x = t as Partial<Pick<Thought, 'confidence' | 'hope' | 'horizon'>>;
     const feel = x.hope && x.hope !== 'neutral' ? `${x.hope}, ` : '';

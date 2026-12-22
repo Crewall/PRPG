@@ -58,6 +58,7 @@ describe('the public profile and the player character', () => {
         player: { name: 'Rin', pronouns: 'she/her', appearance: 'Short, sea-green coat, a scar on the chin.' },
         cast: { enter: [{ name: 'Marta', pronouns: 'she/her', appearance: 'Stout.' }] },
         briefs: { '#marta': '#rin steps in out of the rain.' },
+        world: { alarm: 0 },
       }),
     );
     const c = await h.play('');

@@ -256,6 +256,9 @@ function clampNumber(def: Extract<VariableDef, { type: 'number' }>, v: number): 
 function toNumber(x: unknown): number | undefined {
   if (typeof x === 'number' && Number.isFinite(x)) return x;
   if (typeof x === 'string' && x.trim() !== '' && Number.isFinite(Number(x))) return Number(x);
+  // "9 hours", "7/10": the number as the prompts themselves show it, with its unit or range.
+  const m = typeof x === 'string' ? x.trim().match(/^([+-]?\d+(?:\.\d+)?)(?:\s*\/\s*\d+(?:\.\d+)?)?(?:\s*[\p{L}%°]+)?$/u) : null;
+  if (m) return Number(m[1]);
   return undefined;
 }
 
@@ -266,8 +269,17 @@ function toBool(x: unknown): boolean | undefined {
   return undefined;
 }
 
+const plainKey = (s: string) => s.toLowerCase().replace(/\(.*?\)/g, ' ').replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '');
+
+/** The definition a model means by `key`: the key itself, else the same word in another shape ("Time", "Time (hours)"). */
+export function matchDef(defs: Iterable<VariableDef>, key: string): VariableDef | undefined {
+  const all = [...defs];
+  const k = plainKey(key);
+  return all.find((d) => d.key === key) ?? (k ? all.find((d) => d.key === k) ?? all.find((d) => plainKey(d.label) === k) : undefined);
+}
+
 /** Validate/clamp a full value for a definition (used by 'set' and defaults). */
-function coerce(def: VariableDef, raw: unknown): Coerced {
+export function coerce(def: VariableDef, raw: unknown): Coerced {
   switch (def.type) {
     case 'number': {
       const n = toNumber(raw);

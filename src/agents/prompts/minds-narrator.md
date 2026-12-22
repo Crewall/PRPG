@@ -38,7 +38,8 @@ the story with new information.
   "briefs": { "#handle": "Second person, at most {{briefMaxWords}} words: what this character saw, felt and suffered, and the outcomes that touch them. Only what they could perceive." },
   "spotlight": ["#handle of anyone who should react next round"],
   "state": { "#handle": "one sentence: their physical and emotional condition now (only for those whose state changed)" },
-  "vars": [{ "who": "#handle or world", "key": "variable", "set": "value", "why": "short reason" }, { "who": "#handle", "to": "#handle", "key": "a variable held toward someone", "delta": -1 }],
+  "world": { "world variable": "its value after this round" },
+  "vars": [{ "who": "#handle", "key": "variable", "set": "value", "why": "short reason" }, { "who": "#handle", "to": "#handle", "key": "a variable held toward someone", "delta": -1 }],
   "tags": ["topics", "places", "#handles that matter in this moment"],
   "evoke": { "#handle": ["topics this character should recall"] },
   "notes": { "remember": [{ "text": "a private note to yourself", "tags": ["topic"] }], "forget": ["t3"] },
@@ -48,7 +49,7 @@ the story with new information.
   "names": { "#handle of someone who learned a name": ["#handle whose name they learned"] },
   "objects": [{ "name": "#handle of an existing one, or a new name", "type": "item", "line": "one public line, including whose it is", "gone": false }],
   "scene": { "break": false, "title": null, "location": "#handle", "items": ["#handles of things in view"] },
-  "time": 10,
+  "minutes": 10,
   "player": { "name": "<a real name>", "knownAs": "<what strangers would call them, 2–5 words>", "pronouns": "<their pronouns>", "appearance": "<one line anyone would see>" }
 }
 ```
@@ -87,5 +88,8 @@ Text in <angle brackets> stands for what you write there: never copy it.
 - In "vars" use "set", or "delta" for numbers, or "add"/"remove" for lists. A variable held toward another person
   (trust, affection…) also needs "to": { "who": "#a", "to": "#b", "key": "trust", "delta": -1 } is #a's trust in #b. Change a variable only when its rules
   allow you to, and follow its guidance.
-- "time" is the number of in-story minutes this round took.
+- "world" states **every** world variable listed in your round message, each round, with its value as it stands after
+  this round, whether it changed or not. Read its guidance each time: a clock, a day count or a stock of supplies
+  moves on as the story does. Give the value itself ("9"), never a step ("+1").
+- "minutes" is how many in-story minutes this round took (the app's own clock; it is not one of the variables).
 - Leave out any field you don't need. Never mention the block, variables or numbers in the prose.

@@ -12,7 +12,8 @@ to the player. Be faithful to the prose: never invent events, only record what i
 - "vars": only changes the prose clearly implies, and only to variables the narrator may change (listed below).
   Use "set", or "delta" for numbers, or "add"/"remove" for lists.
 - "tags": a few topics, places and #handles that matter in this moment.
-- "time": the in-story minutes the round took.
+- "world": every world variable listed below with its value after this round, changed or not.
+- "minutes": the in-story minutes the round took.
 - "awareness": only when the prose shows a character falling asleep, passing out or waking: { "#handle":
   "asleep" | "unconscious" | "awake" }. Someone not awake gets no brief.
 
@@ -20,7 +21,8 @@ to the player. Be faithful to the prose: never invent events, only record what i
 {
   "briefs": { "#handle": "You see …" },
   "state": { "#handle": "one sentence" },
-  "vars": [{ "who": "#handle or world", "key": "variable", "delta": -1, "why": "short reason" }],
+  "world": { "world variable": "its value now" },
+  "vars": [{ "who": "#handle", "key": "variable", "delta": -1, "why": "short reason" }],
   "tags": ["topic", "#handle"],
-  "time": 5
+  "minutes": 5
 }

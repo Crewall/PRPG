@@ -10,15 +10,15 @@ import { renderPrompt } from '../agents/prompts.ts';
 import { DEFAULT_TURN_MINUTES } from '../util/gameClock.ts';
 import { logger } from '../util/logger.ts';
 import { breakScene } from '../orchestrator/scenes.ts';
-import { buildCharacterCall, buildNarratorCall, commitCall, hereFromScene, queueForCharacter, queueForNarrator, NARRATOR_OWNER } from './builders.ts';
+import { buildCharacterCall, buildNarratorCall, commitCall, hereFromScene, narratorVariableLines, queueForCharacter, queueForNarrator, worldNow, NARRATOR_OWNER } from './builders.ts';
 import type { Declaration, PreparedCall, ThreadDeps } from './builders.ts';
 import { emptyBlock, entryToOp, mixedBeats, parsePlayerInput, parseRoundBlock, readCharacterReply, readRoundBlock, spokenLines, splitNarratorReply } from './contracts.ts';
 import { focusFor, focusLine, holdToLimits, limitsFor } from './focus.ts';
 import type { CharacterReply, PlayerDeclaration, RoundBlock } from './contracts.ts';
 import { chooseCallers } from './gate.ts';
 import type { GateCandidate } from './gate.ts';
-import { applyChanges, applyThoughtOps, createCharacter, expiryNotes, fadeThoughts, updateSheet } from './service.ts';
-import { STATE_KEY, relationHolder, relationParts, renderRange } from './variables.ts';
+import { applyChanges, applyThoughtOps, createCharacter, expiryNotes, fadeThoughts, updateSheet, valueOf } from './service.ts';
+import { STATE_KEY, coerce, matchDef, relationHolder, relationParts } from './variables.ts';
 import type { ChangeOutcome, Proposal } from './variables.ts';
 import { clampWords, isPlaceholder, isRealName, realValue, slugify } from './text.ts';
 import { setTie } from './ties.ts';
@@ -191,7 +191,7 @@ function directedGate(presentIds: string[], d: DirectionResult, forced: Set<stri
 function resolveKey(deps: RoundDeps, storyId: string, key: string, playerId: string | null): string | undefined {
   const k = key.trim();
   if (!k) return undefined;
-  if (k.toLowerCase() === 'world') return 'world';
+  if (/^#?(the )?world$/i.test(k)) return 'world';
   if (PLAYER_KEYS.has(k.toLowerCase())) return playerId ?? undefined;
   return deps.memory.findByHandle(storyId, k)?.id ?? deps.memory.findByName(storyId, k.replace(/^#/, ''))?.id ?? deps.memory.findByHandle(storyId, slugify(k))?.id;
 }
@@ -422,7 +422,7 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
     for (const r of results) {
       if (!r.call || !r.reply || r.raw === undefined) continue;
       commitCall(deps, r.call, r.raw, turn.id);
-      const ops = applyThoughtOps(deps, storyId, r.objectId, { remember: r.reply.remember, revise: r.reply.revise, forget: r.reply.forget, outcomes: r.reply.outcomes }, 'self', turn.id);
+      const ops = applyThoughtOps(deps, storyId, r.objectId, { remember: r.reply.remember, revise: r.reply.revise, forget: r.reply.forget, outcomes: r.reply.outcomes, review: r.reply.review }, 'self', turn.id);
       // It took part in this round: its open expectations from earlier rounds are one round older (docs/11 §5.11).
       deps.thoughts.countRound(storyId, r.objectId, turn.id);
       if (ops.notes.length) memoryNotes.set(r.objectId, ops.notes);
@@ -541,33 +541,76 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
     /** The holder an entry changes: the character, or for a relation variable the pair toward `to`. */
     const holderOf = (holder: string, v: (typeof block.vars)[number]): string | undefined => {
       const def = defsByKey.get(v.key);
+      if (def?.scope === 'world') return 'world'; // only the world holds it, whoever was named
       if (def?.scope !== 'relation') return holder;
       const to = v.to ? resolveKey(deps, storyId, v.to, playerId) : undefined;
       return holder !== 'world' && to && to !== 'world' && to !== holder ? relationHolder(def, holder, to) : undefined;
     };
+    /** The entry with its key as the scenario spells it ("Time" → "time"). */
+    const spelled = <V extends { key: string }>(v: V): V => ({ ...v, key: matchDef(defsByKey.values(), v.key)?.key ?? v.key });
+    /** What the narrator is told next round about changes that didn't go through. */
+    const notApplied: string[] = [];
     const proposals: Proposal[] = [];
     for (const r of results) {
       if (!r.reply) continue;
-      for (const v of r.reply.vars) {
+      for (const v of r.reply.vars.map(spelled)) {
         const h = holderOf(r.objectId, v);
         const op = h ? entryToOp(v, h) : undefined;
         if (op) proposals.push({ change: op, by: 'self', proposer: r.objectId });
       }
       if (r.reply.state) proposals.push({ change: { holder: r.objectId, key: STATE_KEY, op: 'set', value: r.reply.state }, by: 'self', proposer: r.objectId });
     }
-    for (const v of block.vars) {
-      const who = v.who ? resolveKey(deps, storyId, v.who, playerId) : undefined;
+    // The world's values as the narrator states them, every round (docs/11 §4.10): one that differs is a change.
+    const stated = new Set<string>();
+    const restated = new Set<string>();
+    for (const [key, raw] of Object.entries(block.world)) {
+      const def = matchDef(defsByKey.values(), key);
+      if (!def || def.scope !== 'world') {
+        notApplied.push(def ? `'${key}' is not a world variable (put it in "vars" with "who")` : `there is no variable '${key}'`);
+        continue;
+      }
+      stated.add(def.key);
+      if (!def.changedBy.includes('narrator')) continue;
+      const read = coerce(def, raw);
+      if (read.ok && JSON.stringify(read.value) === JSON.stringify(valueOf(deps, storyId, def, 'world'))) continue; // as it was
+      restated.add(def.key);
+      proposals.push({ change: { holder: 'world', key: def.key, op: 'set', value: raw }, by: 'narrator' });
+    }
+    for (const v of block.vars.map(spelled)) {
+      if (defsByKey.get(v.key)?.scope === 'world') {
+        stated.add(v.key);
+        if (restated.has(v.key)) continue; // "world" already says where it ends up
+      }
+      const who = defsByKey.get(v.key)?.scope === 'world' ? 'world' : v.who ? resolveKey(deps, storyId, v.who, playerId) : undefined;
       const holder = who ? holderOf(who, v) : undefined;
       const op = holder ? entryToOp(v, holder) : undefined;
       if (op) proposals.push({ change: op, by: 'narrator' });
-      else if (who && defsByKey.get(v.key)?.scope === 'relation') blockProblems.push(`vars: '${v.key}' needs "to": whom ${v.who} feels it toward`);
-      else blockProblems.push(`vars: no holder '${v.who ?? '?'}' for '${v.key}'`);
+      else {
+        const why = !defsByKey.has(v.key)
+          ? `there is no variable '${v.key}'`
+          : who && defsByKey.get(v.key)?.scope === 'relation'
+            ? `'${v.key}' needs "to": whom ${v.who} feels it toward`
+            : who
+              ? `'${v.key}' for ${v.who} has no "set", "delta", "add" or "remove"`
+              : `no holder '${v.who ?? '?'}' for '${v.key}' (say whose it is in "who")`;
+        blockProblems.push(`vars: ${why}`);
+        notApplied.push(why);
+      }
     }
     for (const [key, text] of Object.entries(block.state)) {
       const holder = resolveKey(deps, storyId, key, playerId);
       if (holder && holder !== 'world') proposals.push({ change: { holder, key: STATE_KEY, op: 'set', value: text }, by: 'narrator' });
     }
     outcomes = applyChanges(deps, storyId, proposals, turn.id);
+    for (const o of outcomes) {
+      if (o.proposal.by === 'narrator' && o.result === 'rejected') notApplied.push(o.proposal.change.key === STATE_KEY ? `a state: ${o.reason}` : `${o.proposal.change.key}: ${o.reason}`);
+    }
+    const unstated = [...defsByKey.values()].filter((d) => d.scope === 'world' && d.changedBy.includes('narrator') && !stated.has(d.key)).map((d) => d.key);
+    if (notApplied.length) queueForNarrator(deps, storyId, `Note: not applied from your last round block: ${[...new Set(notApplied)].join('; ')}. If it still holds, give it again, corrected.`, turn.id);
+    if (unstated.length && blockSource === 'narrator') {
+      blockProblems.push(`world: no value for ${unstated.join(', ')}`);
+      queueForNarrator(deps, storyId, `Note: your last round block's "world" gave no value for ${unstated.join(', ')}. State every world variable each round; if it should have changed meanwhile, bring it up to date now.`, turn.id);
+    }
     for (const o of outcomes) {
       const hid = o.proposal.change.holder;
       const pair = relationParts(hid);
@@ -800,7 +843,8 @@ async function distribute(deps: RoundDeps, story: Story, turn: Turn, prose: stri
     `The prose of this round:\n${prose}`,
     `Present characters:\n${presentIds.map((oid) => `- ${label(deps, oid)}`).join('\n') || '(none)'}`,
     `The player character: ${playerId ? label(deps, playerId) : '(not on the roster)'}`,
-    `Variables the narrator may change:\n${defs.map((d) => `- ${d.key} (${renderRange(d)})`).join('\n') || '(none)'}`,
+    `Variables the narrator may change:\n${narratorVariableLines(defs).join('\n') || '(none)'}`,
+    ...(worldNow(deps, story.id).length ? [`World variables (state each one's value after this round in "world"):\n${worldNow(deps, story.id).join('\n')}`] : []),
     'Reply with the round block as JSON.',
   ].join('\n\n');
   const agent = new MindAgent({ session, bound, threadLog: deps.threadLog, storyId: story.id });

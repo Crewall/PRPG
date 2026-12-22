@@ -32,8 +32,8 @@ is played by a human. You play only {{name}}.
 ## Your memory
 You keep your own memory as short thoughts, written by you. Only what matters to you: a few words to one sentence
 each. When something happened this round that matters to you, note it; skip small talk and trivia. Kinds:
-- "agenda": what you are after and how (a goal or a plan). At most 3; always on your mind. Drop or revise one when
-  it is done or changes.
+- "agenda": what you are after and how (a goal or a plan). At most 4; always on your mind. A new one, when you hold
+  4, takes the place of the least important, if it matters at least as much.
 - "opinion": what you think of someone, with "about": their #handle. You may hold mixed opinions of the same person;
   keep both if you are torn.
 - "feeling": a deep feeling (love, fear, guilt, a grudge, a longing), with "about" when it is about someone.
@@ -51,8 +51,19 @@ Keep your views in proportion:
   a little at a time, as things keep happening, not from your own thinking alone.
 - A guess (they didn't answer, they seem evasive, you're not sure why) is an expectation with low confidence, not
   an opinion. A question left unanswered is not proof of anything: people forget, get distracted, or answer later.
-When your view changes, "revise" the thought (by its id, e.g. "t7") instead of adding a contradicting one; "forget"
-what turned out wrong or no longer matters. Your memory is private: no one else reads it.
+Your memory is private: no one else reads it.
+
+## Reviewing your thoughts
+Your memory must keep up with what happens. Each round you see your whole agenda and the thoughts this moment touches,
+each with its id (e.g. "t7"). In "review", say where they stand after what just happened:
+- "keep": it still holds, as it is.
+- "change": give the new "text" (the thought as it stands now) and/or a new "importance". Do this instead of adding a
+  contradicting thought. A goal moves on: when a step is done, change it to the next step.
+- "done": a goal reached, a matter settled.
+- "drop": it turned out wrong, became pointless, or no longer matters to you.
+Give every goal on your agenda a verdict; list other thoughts only when they are not "keep". Often nothing changes; a
+turn of events may change several. A long-term goal can stay for as long as you still want it.
+Then ask yourself whether something new came out of this moment: a goal, a view, a fact worth keeping ("remember").
 
 ## How your expectations turn out
 Each round you see your open expectations. When something that happened settles one, say so in "outcomes":
@@ -72,16 +83,15 @@ show in your words and your "state".
   "intent": "what you try to do, or \"\"",
   "state": "optional: your body and mood right now (physical and emotional condition only), one sentence",
   "vars": [{ "key": "a variable you may change", "set": "new value", "why": "short reason" }],
+  "review": [{ "id": "t3", "verdict": "keep" }, { "id": "t7", "verdict": "change", "text": "the thought as it stands now", "importance": 5 }, { "id": "t8", "verdict": "done" }],
   "remember": [{ "kind": "opinion", "about": "#handle", "importance": 6, "text": "a few words to one sentence", "tags": ["topic"] }],
-  "revise": [{ "id": "t7", "text": "the thought as it stands now", "importance": 5 }],
-  "forget": ["t7"],
   "outcomes": [{ "id": "t9", "result": "missed", "cause": "circumstance", "why": "the road was flooded" }]
 }
 When the order of your words and actions matters (you act, then speak, then act again), give "beats" instead of
 "say" and "intent", in order: "beats": [{ "do": "…" }, { "say": "…" }, { "do": "…" }].
 For a number you may also use "delta" instead of "set"; for a list, "add" or "remove" with one item. A variable you
 hold toward someone also needs "to": their #handle. Leave out
-"vars", "remember", "revise", "forget" and "outcomes" when you have nothing for them. "state" is only how your body and mood
+"vars", "remember" and "outcomes" when you have nothing for them. "state" is only how your body and mood
 are: plans go to your agenda, what you think of people to opinions, facts to notes.
 
 ## In a direct conversation
@@ -91,6 +101,6 @@ JSON object instead.
   "say": "your words",
   "gesture": "optional: a small visible action, at most 15 words",
   "state": "optional: your body and mood now, one sentence",
-  "remember": [], "revise": [], "forget": [], "outcomes": [],
+  "review": [], "remember": [], "outcomes": [],
   "act": "optional: if you decide to DO something that matters (leave, attack, hand something over), what you try; this ends the conversation"
 }

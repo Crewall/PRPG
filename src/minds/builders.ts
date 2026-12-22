@@ -9,7 +9,7 @@ import { estimateTokens } from '../util/tokens.ts';
 import { VERBOSITY_STYLE } from '../orchestrator/contextBuilder.ts';
 import { STATE_KEY, appliesTo, canSee, holdsRelation, relationHolder, relationParts, renderRange, renderValue } from './variables.ts';
 import type { HolderInfo, VariableDef, Viewer } from './variables.ts';
-import { NARRATOR_SEES, alwaysOn, selectRecall, tagsMentioned, thoughtHandle } from './thoughts.ts';
+import { MAX_REVIEW, NARRATOR_SEES, alwaysOn, selectRecall, tagsMentioned, thoughtHandle } from './thoughts.ts';
 import { clampWords } from './text.ts';
 import { knowsName, knownNames, namesOn } from './names.ts';
 import { tieLines, tieSummary } from './ties.ts';
@@ -144,19 +144,20 @@ function threadWindow(deps: ThreadDeps, recap: ThreadMessage | undefined, log: T
 }
 
 /**
- * Is a thought already visible in this thread (so it must not be shown again)?
- * Visible = shown in a round message (or restated in the recap) still in the
- * thread, or written by the owner in its own reply there.
+ * Is a thought already visible in this thread, with its id? Visible = shown in a round message (or restated in the
+ * recap) still in the thread. Writing it in a reply doesn't count: the owner only learns its id once it is shown,
+ * and without the id it can't change or drop it (docs/11 §5.12).
  */
 function visibleInThread(deps: ThreadDeps, t: Thought, w: ThreadWindow): boolean {
   const live = (turnId: string | null) => {
     const idx = turnIndexOf(deps, turnId);
     return idx !== undefined && idx >= w.liveFrom;
   };
-  if (t.lastRecalledTurnId && live(t.lastRecalledTurnId)) return true;
-  if (t.source === 'self' && t.createdTurnId && live(t.createdTurnId)) return true;
-  return false;
+  return !!t.lastRecalledTurnId && live(t.lastRecalledTurnId);
 }
+
+/** How many thoughts it wrote itself are shown back with their ids in one round. */
+const MAX_FRESH = 8;
 
 /**
  * What an owner is shown this round (docs/11 §5.4): pinned thoughts not yet
@@ -178,15 +179,26 @@ function chooseThoughts(deps: ThreadDeps, storyId: string, owner: string, window
   // Always on their mind (docs/11 §5.9): the agenda first, then pinned and 9–10 thoughts; each once per window.
   const always = all.filter(alwaysOn).sort((a, b) => Number(b.kind === 'agenda') - Number(a.kind === 'agenda') || a.seq - b.seq);
   const pinnedNew = always.filter((t) => !shown.has(t.id));
-  const recalled = selectRecall(all, active, shown, budget, { current: lens.current, present });
+  // Written by the owner and never shown to it yet: shown once, so it learns the ids (newest first past the cap).
+  const isNew = new Set(pinnedNew.map((t) => t.id));
+  const fresh = all.filter((t) => t.source === 'self' && !t.lastRecalledTurnId && t.kind !== 'expectation' && !isNew.has(t.id)).slice(-MAX_FRESH);
+  const recalled = selectRecall(all, active, new Set([...shown, ...fresh.map((t) => t.id)]), budget, { current: lens.current, present });
   // Already in the thread and relevant again this round.
   const cameUp = all.filter((t) => shown.has(t.id) && !alwaysOn(t) && (t.tags.some((g) => active.has(g)) || (!!t.about && !!present?.has(t.about))));
+  // …of which the ones whose people or topics came up are put before the owner again, to review (docs/11 §5.12).
+  const again = all
+    .filter((t) => shown.has(t.id) && t.kind !== 'agenda' && t.kind !== 'expectation' && t.tags.some((g) => active.has(g)))
+    .map((t) => ({ t, score: 3 * t.tags.filter((g) => happened.has(g)).length + t.tags.filter((g) => active.has(g)).length + lens.current(t) / 2 }))
+    .sort((a, b) => b.score - a.score || b.t.seq - a.t.seq)
+    .slice(0, MAX_REVIEW)
+    .map((x) => x.t)
+    .sort((a, b) => a.seq - b.seq);
   // Renewed only when something that happened touches it, not because its subject is in the room (docs/11 §5.7).
   const renew = [...recalled, ...cameUp].filter((t) => t.tags.some((g) => happened.has(g)));
   const pinnedTokens = always.filter((t) => t.kind !== 'agenda').reduce((n, t) => n + estimateTokens(lens.render(t)), 0);
   const shownFrom = expectationSettings(deps, storyId).shownFrom;
   const expectations = all.filter((t) => t.kind === 'expectation' && (t.confidence ?? 5) >= shownFrom).sort((a, b) => a.seq - b.seq);
-  return { pinnedNew, recalled, cameUp, renew, expectations, pinnedTokens, vocabulary, render: lens.render };
+  return { pinnedNew, fresh, recalled, again, renew, expectations, pinnedTokens, vocabulary, render: lens.render };
 }
 
 /** "health 7/10 (fine) · mood "wary"" for one holder, filtered for a viewer. */
@@ -372,11 +384,14 @@ export function buildCharacterCall(deps: ThreadDeps, input: CharacterCallInput):
   const world = valueLine(deps, storyId, defs, holders.get('world')!, { kind: 'character', id: objectId }, false);
   const toward = relationLine(deps, storyId, defs, holders, objectId, [...presentIds], { kind: 'character', id: objectId });
   parts.push(`You now: ${sheet?.state ? `"${sheet.state}"` : '(no state noted yet)'}${own ? ` · ${own}` : ''}${toward ? `\nToward others: ${toward}` : ''}${world ? `\nThe world: ${world}` : ''}`);
-  const agenda = chosen.pinnedNew.filter((t) => t.kind === 'agenda');
+  // The whole agenda, every round: it is reviewed every round (docs/11 §5.12).
+  const agenda = deps.thoughts.list(storyId, objectId).filter((t) => t.kind === 'agenda');
   const always = chosen.pinnedNew.filter((t) => t.kind !== 'agenda');
   if (agenda.length) parts.push(`Your agenda:\n${agenda.map(chosen.render).join('\n')}`);
   if (always.length) parts.push(`Always on your mind:\n${always.map(chosen.render).join('\n')}`);
   if (recalled.length) parts.push(`You recall:\n${recalled.map(chosen.render).join('\n')}`);
+  if (chosen.fresh.length) parts.push(`You noted lately:\n${chosen.fresh.map(chosen.render).join('\n')}`);
+  if (chosen.again.length) parts.push(`Touched by this moment:\n${chosen.again.map(chosen.render).join('\n')}`);
   // What it foresees (docs/11 §5.11): it says in "outcomes" when one came true or didn't.
   if (chosen.expectations.length) {
     parts.push(`Your expectations (when something settles one, say how in "outcomes": met, partly, missed or moot; the rest stay open):\n${chosen.expectations.map(chosen.render).join('\n')}`);
@@ -384,6 +399,12 @@ export function buildCharacterCall(deps: ThreadDeps, input: CharacterCallInput):
   if (chosen.pinnedTokens > (settings?.pinnedTokens ?? 400)) parts.push('Your pinned thoughts are long: unpin or merge some.');
   // Close to where recent text weighs most: who they are (docs/11 §2.7).
   if (sheet?.nature.trim()) parts.push(`Stay yourself: ${sheet.nature.trim().replace(/\s+/g, ' ')}`);
+  const reviewed = [...agenda, ...always, ...recalled, ...chosen.fresh, ...chosen.again];
+  if (reviewed.length) {
+    parts.push(
+      `Review in "review", after what just happened: ${agenda.length ? `every goal on your agenda (${agenda.map(thoughtHandle).join(', ')})${reviewed.length > agenda.length ? ', and any other thought shown above that no longer reads right' : ''}` : 'any thought shown above that no longer reads right'}. "keep" is a fine answer; so is changing several at once.`,
+    );
+  }
   if (input.focusLine) parts.push(input.focusLine);
   parts.push(
     input.conversationWith
@@ -397,7 +418,7 @@ export function buildCharacterCall(deps: ThreadDeps, input: CharacterCallInput):
     ctx: assemble(characterSystemPrompt(deps, storyId, objectId), recap, log, roundMessage),
     roundMessage,
     pendingIds: pending.map((p) => p.id),
-    recalledIds: [...chosen.pinnedNew, ...recalled, ...chosen.cameUp].map((t) => t.id),
+    recalledIds: [...new Set(reviewed.map((t) => t.id))],
     renewIds: chosen.renew.map((t) => t.id),
   };
 }
@@ -497,6 +518,14 @@ function sheetBlock(deps: ThreadDeps, storyId: string, defs: VariableDef[], hold
   return lines;
 }
 
+/** The world variables the narrator keeps, each with its value now and when it changes (docs/11 §4.10). */
+export function worldNow(deps: ThreadDeps, storyId: string): string[] {
+  return deps.variables
+    .listDefs(storyId)
+    .filter((d) => d.scope === 'world' && d.changedBy.includes('narrator'))
+    .map((d) => `- "${d.key}": now ${renderValue(d, valueOf(deps, storyId, d, 'world'))}. ${sentence(d.changeGuide.trim() || d.description.trim() || d.label)}`);
+}
+
 /** Build the narrator's next call (read-only). */
 export function buildNarratorCall(deps: ThreadDeps, input: NarratorCallInput): PreparedCall {
   const { storyId } = input;
@@ -566,7 +595,7 @@ export function buildNarratorCall(deps: ThreadDeps, input: NarratorCallInput): P
   for (const oid of present) active.add(`#${holders.get(oid)?.handle}`);
   const declared = [p.say ?? '', p.do ?? '', ...input.declarations.flatMap((d) => [d.say ?? '', d.intent ?? ''])].join('\n');
   const chosen = chooseThoughts(deps, storyId, NARRATOR_OWNER, threadWindow(deps, recap, log), active, declared, story.settings.minds.thoughtRecallTokens);
-  const notes = [...chosen.pinnedNew, ...chosen.recalled];
+  const notes = [...chosen.pinnedNew, ...chosen.fresh, ...chosen.recalled];
   if (notes.length) parts.push(`Your notes in mind:\n${notes.map(chosen.render).join('\n')}`);
 
   const tagsInUse = new Set<string>();
@@ -574,6 +603,8 @@ export function buildNarratorCall(deps: ThreadDeps, input: NarratorCallInput): P
   for (const v of chosen.vocabulary) tagsInUse.add(v);
   if (tagsInUse.size) parts.push(`Tags in use (reuse these): ${[...tagsInUse].sort().join(', ')}`);
 
+  const worldLines = worldNow(deps, storyId);
+  if (worldLines.length) parts.push(`World variables: in "world", state each one's value as it stands after this round, changed or not (the value itself, not a step):\n${worldLines.join('\n')}`);
   parts.push('Write the prose for the player, then the ```round block.');
   const roundMessage = parts.join('\n\n');
   return {

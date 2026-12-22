@@ -25,7 +25,7 @@ import {
   renderThought,
   thoughtHandle,
 } from './thoughts.ts';
-import type { ExpectationOutcome, ExpectationSettings, RememberOp, ReviseOp, Thought } from './thoughts.ts';
+import type { ExpectationOutcome, ExpectationSettings, RememberOp, ReviewEntry, ReviseOp, Thought } from './thoughts.ts';
 import { normalizeTag } from './text.ts';
 
 // The Minds data layer's operations (docs/11): sheets, variables and thoughts
@@ -120,6 +120,8 @@ export function applyChanges(deps: MindsDeps, storyId: string, proposals: Propos
 export interface ThoughtOpsResult {
   added: Thought[];
   revoked: Thought[];
+  /** Goals reached and matters settled, by the review (docs/11 §5.12). */
+  done: Thought[];
   revised: Thought[];
   /** Plain-language notes for the owner's next round message ("Not kept: …"). */
   notes: string[];
@@ -217,21 +219,29 @@ export function applyThoughtOps(
   deps: MindsDeps,
   storyId: string,
   owner: string,
-  ops: { remember?: RememberOp[]; forget?: unknown[]; revise?: ReviseOp[]; outcomes?: unknown },
+  ops: { remember?: RememberOp[]; forget?: unknown[]; revise?: ReviseOp[]; outcomes?: unknown; review?: ReviewEntry[] },
   source: Thought['source'],
   turnId: string | null = null,
 ): ThoughtOpsResult {
   const story = deps.stories.getStory(storyId);
   const clock = story?.clockMin ?? null;
   const maxActive = story?.settings.minds.maxActiveThoughts ?? 80;
-  const result: ThoughtOpsResult = { added: [], revoked: [], revised: [], notes: [], outcomes: [] };
+  const result: ThoughtOpsResult = { added: [], revoked: [], done: [], revised: [], notes: [], outcomes: [] };
   const remember = ops.remember ?? [];
-  const forget = ops.forget ?? [];
-  const revise = ops.revise ?? [];
+  // The review's verdicts (docs/11 §5.12) join the plain operations; an id the reply also revises or forgets outright
+  // is taken from there. "keep" (or no verdict) changes nothing.
+  const named = new Set([...(ops.forget ?? []), ...(ops.revise ?? []).map((r) => r.id)].map(parseThoughtHandle));
+  const review = (ops.review ?? []).filter((r) => !named.has(parseThoughtHandle(r.id)));
+  const forget = [...(ops.forget ?? []), ...review.filter((r) => r.verdict === 'drop' || r.verdict === 'done').map((r) => r.id)];
+  const finished = new Set(review.filter((r) => r.verdict === 'done').map((r) => parseThoughtHandle(r.id)));
+  const revise: ReviseOp[] = [
+    ...(ops.revise ?? []),
+    ...review.filter((r) => r.verdict === 'change').map((r) => ({ id: r.id, ...(r.text ? { text: r.text } : {}), ...(r.importance !== undefined ? { importance: r.importance } : {}) })),
+  ];
   const selfCaps = source === 'self';
   const handles = deps.memory.listHandles(storyId);
   const objectOf = (handle: string | undefined) => (handle ? (deps.memory.findByHandle(storyId, handle)?.id ?? null) : null);
-  const agendaCount = () => deps.thoughts.list(storyId, owner).filter((t) => t.kind === 'agenda').length;
+  const agenda = () => deps.thoughts.list(storyId, owner).filter((t) => t.kind === 'agenda');
   const bySeq = (h: unknown) => {
     const seq = parseThoughtHandle(h);
     return seq === undefined ? undefined : deps.thoughts.bySeq(storyId, owner, seq);
@@ -253,6 +263,11 @@ export function applyThoughtOps(
       continue;
     }
     if (t.status !== 'active') continue;
+    if (finished.has(t.seq) && t.kind !== 'expectation') {
+      deps.thoughts.setStatus(t.id, 'done', turnId);
+      result.done.push({ ...t, status: 'done' });
+      continue;
+    }
     deps.thoughts.revoke(t.id, turnId);
     result.revoked.push({ ...t, status: 'revoked' });
   }
@@ -297,6 +312,8 @@ export function applyThoughtOps(
       handles,
     );
     if (!prepared) continue;
+    // Nothing actually changed: it stays as it is instead of becoming a copy of itself.
+    if (prepared.text === old.text && prepared.importance === old.importance && prepared.kind === old.kind && op.tags === undefined) continue;
     const about = objectOf(prepared.aboutHandle) ?? old.about;
     const importance = held(prepared.kind, about, prepared.importance, old.importance);
     if (importance < prepared.importance) result.notes.push(`t${old.seq}: kept at ${importance}/10 (a view of someone grows a little at a time).`);
@@ -335,9 +352,21 @@ export function applyThoughtOps(
       result.notes.push(`You let go of "${prepared.text}"; it stays forgotten.`);
       continue;
     }
-    if (prepared.kind === 'agenda' && agendaCount() >= MAX_AGENDA) {
-      result.notes.push(`Not kept as agenda: you already have ${MAX_AGENDA} goals. Drop or revise one first. ("${prepared.text}")`);
-      continue;
+    if (prepared.kind === 'agenda') {
+      // A full agenda (docs/11 §5.6): the least important goal gives way to one that matters at least as much.
+      // Pinned goals stay.
+      const goals = agenda();
+      if (goals.length >= MAX_AGENDA) {
+        const least = goals.filter((t) => !t.pinned).sort((a, b) => a.importance - b.importance || a.seq - b.seq)[0];
+        if (!least || prepared.importance < least.importance) {
+          result.notes.push(
+            `Not kept as agenda: you already have ${MAX_AGENDA} goals, and each matters more${least ? ` (the least is ${thoughtHandle(least)}, ${least.importance}/10)` : ''}. Drop or change one first. ("${prepared.text}")`,
+          );
+          continue;
+        }
+        deps.thoughts.setStatus(least.id, 'displaced', turnId);
+        result.notes.push(`Your goal ${thoughtHandle(least)} ("${least.text}") gave way to "${prepared.text}".`);
+      }
     }
     if (deps.thoughts.countActive(storyId, owner) >= maxActive) {
       result.notes.push(`Not kept: you already hold ${maxActive} thoughts. Forget or merge some first.`);
