@@ -3,6 +3,8 @@ import { extractJson } from '../llm/jsonCall.ts';
 import { clampWords } from './text.ts';
 import type { VarOp, VarOpKind } from './variables.ts';
 import { parseReview } from './thoughts.ts';
+import { parseRoll } from './presence.ts';
+import { parseSaid } from './said.ts';
 
 // The round's contracts (docs/10 §6, §9): player input lanes, the character
 // reply, the narrator's round block. AI output is parsed leniently — field by
@@ -200,9 +202,19 @@ const CharacterReplyShape = {
   say: Str.default(''),
   to: Str.optional(),
   intent: Str.default(''),
+  /** What it is after in this moment, and how it comes across: for the storyteller (docs/10 §5.2). */
+  want: Str.default(''),
+  /** The one line that must stay word for word (a vow, a threat). */
+  keep: Str.default(''),
+  /** Staying out of it this round. */
+  pass: z.preprocess((x) => x === true || x === 'true', z.boolean()),
   /** Words and actions in order, when the order matters (docs/10 §6, §9.1). */
   beats: listOf(BeatEntry),
   state: Str.optional(),
+  /** Leaving the place: where to (docs/10 §5.1g). */
+  leave: z.preprocess((x) => (x === true ? 'elsewhere' : x === false ? undefined : x), Str.optional()),
+  /** Lying down to sleep. */
+  sleep: z.boolean().optional(),
   vars: VarList,
   review: Review,
   remember: listOf(Remember),
@@ -234,8 +246,13 @@ export const CharacterReplyWire = z.object({
   say: z.string(),
   to: z.string().optional(),
   intent: z.string(),
+  want: z.string().optional(),
+  keep: z.string().optional(),
+  pass: z.boolean().optional(),
   beats: z.array(z.object({ say: z.string().optional(), do: z.string().optional() })).optional(),
   state: z.string().optional(),
+  leave: z.string().optional(),
+  sleep: z.boolean().optional(),
   review: ReviewWire,
   vars: z
     .array(
@@ -296,8 +313,14 @@ export function parseCharacterReply(raw: unknown): CharacterReply & { problems: 
   say = clampWords(say, REPLY_MAX_SAY).text;
   intent = clampWords(intent, REPLY_MAX_INTENT).text;
   const state = value.state ? clampWords(value.state, 25).text : undefined;
+  if (value.pass) {
+    // Passing: no words, no action (its state, thoughts and variables still count).
+    return { ...value, beats: [], say: '', intent: '', want: '', keep: '', state, to: undefined, problems };
+  }
+  const want = clampWords(value.want, 25).text;
+  const keep = clampWords(value.keep, 60).text;
   const to = value.to?.trim() ? (value.to.trim().startsWith('#') ? value.to.trim() : `#${value.to.trim()}`) : undefined;
-  return { ...value, beats, say, intent, state, to, problems };
+  return { ...value, beats, say, intent, want, keep, state, to, problems };
 }
 
 // ---- The narrator's round block (docs/10 §9.3) ----
@@ -351,6 +374,10 @@ const RoundBlockShape = {
   ties: z.record(z.string(), z.record(z.string(), Str)).default({}),
   /** Who falls asleep, passes out or wakes: { "#handle": "asleep" | "unconscious" | "awake" } (docs/10 §5.1f). */
   awareness: z.record(z.string(), Str).default({}),
+  /** The roll call (docs/10 §5.1g): where everyone here or nearby is as the round ends, and how they are. */
+  roll: z.unknown().transform(parseRoll),
+  /** The dialogue as it stands in the prose, the player's words aside (docs/10 §5.2); undefined when not given. */
+  said: z.unknown().transform(parseSaid),
 };
 export type RoundBlock = z.infer<z.ZodObject<typeof RoundBlockShape>>;
 

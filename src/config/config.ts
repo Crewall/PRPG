@@ -42,7 +42,7 @@ export const ROLE_LABELS: Record<RoleName, string> = {
   randomizer: 'Premise randomizer',
   narrator: 'Narrator (Minds)',
   character: 'Character mind (Minds)',
-  distributor: 'Round-block fallback (Minds)',
+  distributor: 'Record keeper (Minds)',
   seeder: 'New-character seeder (Minds)',
   compactor: 'Thread compactor (Minds)',
   director: 'Director: who is spoken to (Minds)',

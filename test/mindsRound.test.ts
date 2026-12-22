@@ -45,7 +45,7 @@ describe('round contracts', () => {
     expect(r.remember).toEqual([{ text: 'x', tags: [], pin: false }]);
   });
 
-  it('the gate: forced > spotlight > first appearance > mentioned > acted last round, capped', () => {
+  it('the gate: forced > spotlight > first appearance > mentioned > a reason of their own, capped', () => {
     const c = (id: string, name: string) => ({ id, name, aliases: [], handle: id });
     const present = [c('marta', 'Marta Vell'), c('tom', 'Tom'), c('held', 'Captain Held'), c('ann', 'Ann')];
     const r = chooseCallers({
@@ -53,13 +53,20 @@ describe('round contracts', () => {
       playerText: 'I ask Captain Held about the road.',
       spotlight: new Set(['tom']),
       neverActed: new Set(['ann']),
-      actedLastRound: new Set(['marta']),
+      engaged: new Map([['marta', 'spoken to last round']]),
       forced: new Set(),
       cap: 3,
     });
-    expect(r.called).toEqual(['tom', 'held', 'ann']); // marta (acted last round) loses to the cap
+    expect(r.called).toEqual(['tom', 'held', 'ann']); // marta (spoken to last round) loses to the cap
     expect(r.reasons).toEqual({ tom: 'spotlight', ann: 'first appearance', held: 'mentioned by the player' });
     expect(r.idle).toEqual(['marta']);
+    // Nobody has a reason: one of them gets the moment. Having acted before is no reason, and someone in the next room
+    // is only called when called out to.
+    const quiet = { present, playerText: 'I look out of the window.', spotlight: new Set<string>(), neverActed: new Set<string>(), engaged: new Map(), forced: new Set<string>(), cap: 3 };
+    expect(chooseCallers(quiet)).toMatchObject({ called: ['marta'], reasons: { marta: 'a quiet moment' } });
+    const [marta, ...rest] = present;
+    expect(chooseCallers({ ...quiet, present: [{ ...marta, nearby: true }, ...rest] }).called).toEqual(['tom']);
+    expect(chooseCallers({ ...quiet, present: [{ ...marta, nearby: true }, ...rest], playerText: 'I shout for Marta.' }).called).toEqual(['marta']);
   });
 });
 
@@ -184,7 +191,7 @@ describe('a Minds round through the pipeline', () => {
     script.narrator.push(round('Cold air pours in as the thin man opens the door.', { briefs: { '#tom': 'The rain hits your face.', '#marta': 'Tom opens the door.' } }));
     const c3 = await play('I sit by the fire.');
     expect(c3.final?.meta.gate).toEqual({ called: [tom], idle: [marta], reasons: { [tom]: 'spotlight' } });
-    expect(textOf(requests('narrator')[2])).toContain('This round: not acting.');
+    expect(textOf(requests('narrator')[2])).toMatch(/Also here, not involved[^\n]*\n- #marta \(Marta/);
     expect(app.threads.pending(sessionOf(marta)).map((p) => p.content)).toEqual([
       'The stranger watches your hands.',
       'Tom opens the door.\nHeard:\n- #tom Tom: "Nice night for it."',

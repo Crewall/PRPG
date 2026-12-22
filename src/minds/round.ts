@@ -15,7 +15,7 @@ import type { Declaration, PreparedCall, ThreadDeps } from './builders.ts';
 import { emptyBlock, entryToOp, mixedBeats, parsePlayerInput, parseRoundBlock, readCharacterReply, readRoundBlock, spokenLines, splitNarratorReply } from './contracts.ts';
 import { focusFor, focusLine, holdToLimits, limitsFor } from './focus.ts';
 import type { CharacterReply, PlayerDeclaration, RoundBlock } from './contracts.ts';
-import { chooseCallers } from './gate.ts';
+import { chooseCallers, mentionsCharacter } from './gate.ts';
 import type { GateCandidate } from './gate.ts';
 import { applyChanges, applyThoughtOps, createCharacter, expiryNotes, fadeThoughts, updateSheet, valueOf } from './service.ts';
 import { STATE_KEY, coerce, matchDef, relationHolder, relationParts } from './variables.ts';
@@ -25,11 +25,15 @@ import { setTie } from './ties.ts';
 import { applyObjects, matchObject } from './places.ts';
 import { labelFor, learnFromSpeech, learnName, maskUnknownNames, namesOn } from './names.ts';
 import { openDialogueTurns, renderTranscript } from './dialogue.ts';
-import { NO_DIRECTION, resolveDirection } from './director.ts';
+import { NO_DIRECTION, resolveDirection, saidLastRound, spokeToPlayer } from './director.ts';
 import type { DirectionResult } from './director.ts';
 import { queueCompactions } from './compaction.ts';
-import { awarenessNote, normalizeAwareness } from './presence.ts';
-import type { Awareness } from './presence.ts';
+import { awarenessNote, leftNote, normalizeAwareness } from './presence.ts';
+import type { Awareness, Place, RollEntry } from './presence.ts';
+import { fillGaps, gapsOf, hasGaps } from './record.ts';
+import type { RecordGaps } from './record.ts';
+import { inProse, speechNote, wordsOf } from './said.ts';
+import type { SaidLine } from './said.ts';
 
 // One normal round of the Minds engine (docs/10 §5): characters declare (in
 // parallel) → the narrator writes prose + a round block (streamed; the block
@@ -169,12 +173,36 @@ function settlePlayer(
   return { playerId: createCharacter(deps, storyId, { name, isPlayer: true, appearance, pronouns, knownAs }).objectId, changed: true };
 }
 
+/** Characters with a reason of their own to act this round (docs/10 §5.1h). */
+function engagedIn(deps: RoundDeps, storyId: string, playerId: string | null, ids: string[], last: Turn | undefined, playerText: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const said = saidLastRound(last);
+  const inConversation = new Set(spokeToPlayer(deps, playerId, last, ids));
+  const text = ` ${wordsOf(playerText).join(' ')} `;
+  /** Does the player's message touch this topic? A #handle counts by the person's or thing's name; the player's own doesn't. */
+  const touched = (tag: string) => {
+    if (tag.startsWith('#')) {
+      const obj = deps.memory.findByHandle(storyId, tag);
+      return !!obj && obj.id !== playerId && mentionsCharacter(playerText, { id: obj.id, name: obj.name, aliases: obj.aliases, handle: obj.handle ?? tag.slice(1) });
+    }
+    const words = wordsOf(tag).join(' ');
+    return words.length >= 3 && text.includes(` ${words} `);
+  };
+  for (const oid of ids) {
+    const handle = `#${deps.memory.getObject(oid)?.handle ?? ''}`.toLowerCase();
+    if (inConversation.has(oid)) out.set(oid, 'talking with the player');
+    else if (said.some((l) => l.from !== oid && (l.to ?? '').toLowerCase().split(/[\s,]+/).includes(handle))) out.set(oid, 'spoken to last round');
+    else if (playerText.trim() && deps.thoughts.list(storyId, oid).some((t) => t.status === 'active' && (t.kind === 'agenda' || t.importance >= 8) && t.tags.some(touched))) out.set(oid, 'a goal of theirs is touched');
+  }
+  return out;
+}
+
 /** The gate when the player's words have a direction: those spoken to, those who'd react, the spotlight, forced. */
-function directedGate(presentIds: string[], d: DirectionResult, forced: Set<string>, spotlight: Set<string>, cap: number) {
+function directedGate(presentIds: string[], nearbyIds: string[], d: DirectionResult, forced: Set<string>, spotlight: Set<string>, cap: number) {
   const reasons: Record<string, string> = {};
   const order: string[] = [];
   const add = (oid: string, why: string) => {
-    if (!presentIds.includes(oid) || reasons[oid]) return;
+    if (!(presentIds.includes(oid) || nearbyIds.includes(oid)) || reasons[oid]) return;
     reasons[oid] = why;
     order.push(oid);
   };
@@ -185,6 +213,51 @@ function directedGate(presentIds: string[], d: DirectionResult, forced: Set<stri
   const called = order.slice(0, Math.max(1, cap));
   for (const oid of order.slice(called.length)) delete reasons[oid];
   return { called, idle: presentIds.filter((x) => !called.includes(x)), reasons };
+}
+
+/**
+ * What the characters actually said (docs/10 §5.2): the block's "said", kept only where the prose bears it out, plus
+ * any declared line the prose holds but the block forgot. No "said" at all: the lines as declared.
+ */
+function finalLines(
+  deps: RoundDeps,
+  block: RoundBlock,
+  declarations: Declaration[],
+  prose: string,
+  resolve: (key: string) => string | undefined,
+  playerId: string | null,
+): (SaidLine & { line: string })[] {
+  const declared = (d: Declaration) => ({ from: d.objectId, say: d.say!.trim(), line: spokenLines(d.beats, d.say!), ...(d.to ? { to: d.to } : {}) });
+  const spoke = declarations.filter((d) => d.status === 'acted' && d.say?.trim());
+  if (block.said === undefined) return spoke.map(declared);
+  const out: (SaidLine & { line: string })[] = [];
+  for (const l of block.said) {
+    const from = resolve(l.from);
+    if (!from || from === 'world' || from === playerId || !deps.sheets.get(from) || !inProse(l.say, prose)) continue;
+    const to = l.to ?? declarations.find((d) => d.objectId === from)?.to;
+    const last = out.at(-1);
+    // One speaker's lines in a row are one speech, its parts kept apart.
+    if (last && last.from === from && (last.to ?? '') === (to ?? '')) {
+      last.say = `${last.say} ${l.say}`;
+      last.line = `${last.line} … "${l.say}"`;
+    } else out.push({ from, say: l.say, line: `"${l.say}"`, ...(to ? { to } : {}) });
+  }
+  for (const d of spoke) if (!out.some((l) => l.from === d.objectId) && inProse(d.say!, prose)) out.push(declared(d));
+  return out;
+}
+
+/** What the narrator is reminded of next round: fields it left out, and what it recorded against what they set out to do. */
+function recordReminders(deps: RoundDeps, gaps: RecordGaps, declarations: Declaration[], prose: string, placeOf: (oid: string) => Place): string[] {
+  const at = (oid: string) => `#${deps.memory.getObject(oid)?.handle ?? '?'}`;
+  const missing = [gaps.roll.length ? `"roll" for ${gaps.roll.map(at).join(', ')}` : '', gaps.said ? '"said"' : '', gaps.world.length ? `"world" for ${gaps.world.join(', ')}` : ''].filter(Boolean);
+  const out: string[] = [];
+  if (missing.length) out.push(`your last round block left out ${missing.join(' and ')}. Give them every round.`);
+  for (const d of declarations) {
+    if (d.leave && !gaps.roll.includes(d.objectId) && placeOf(d.objectId) === 'here') out.push(`${at(d.objectId)} set out to leave (${d.leave}), but your roll call kept them here. If nothing holds them back, let them go now.`);
+    if (d.sleep && !gaps.roll.includes(d.objectId) && deps.sheets.get(d.objectId)?.awareness === 'awake') out.push(`${at(d.objectId)} lay down to sleep, but your roll call has them awake. If nothing keeps them up, they are asleep by now.`);
+    if (d.keep && !inProse(d.keep, prose)) out.push(`${at(d.objectId)}'s line "${d.keep}" was to stay word for word, and your prose left it out or changed it.`);
+  }
+  return out;
 }
 
 /** Resolve a block key ("#marta", "Marta Vell", "world", "#player") to a holder id. */
@@ -239,22 +312,27 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
   for (const oid of presentIds) if (!deps.sheets.get(oid)) deps.sheets.upsert(storyId, oid, {});
   // Who can perceive (docs/10 §5.1f): someone asleep or unconscious at the start of the round is never called,
   // hears nothing and gets no brief.
-  const awarenessAtStart = new Map<string, Awareness>(presentIds.map((oid) => [oid, deps.sheets.get(oid)?.awareness ?? 'awake']));
+  // Not in the room but within earshot or a step away (docs/10 §5.1g).
+  const nearbyIds = deps.sheets
+    .listForStory(storyId)
+    .filter((s) => s.nearby && !s.isPlayer && s.objectId !== playerId && !presentIds.includes(s.objectId) && deps.memory.getObject(s.objectId))
+    .map((s) => s.objectId);
+  const awarenessAtStart = new Map<string, Awareness>([...presentIds, ...nearbyIds].map((oid) => [oid, deps.sheets.get(oid)?.awareness ?? 'awake']));
   const awakeIds = presentIds.filter((oid) => awarenessAtStart.get(oid) === 'awake');
+  const awakeNearby = nearbyIds.filter((oid) => awarenessAtStart.get(oid) === 'awake');
 
   // ---- 1. Who acts (docs/10 §5.1) ----
-  const candidates: GateCandidate[] = awakeIds.map((oid) => {
+  const candidates: GateCandidate[] = [...awakeIds, ...awakeNearby].map((oid) => {
     const obj = deps.memory.getObject(oid)!;
-    return { id: oid, name: obj.name, aliases: obj.aliases, handle: obj.handle ?? deps.memory.ensureHandle(oid)! };
+    return { id: oid, name: obj.name, aliases: obj.aliases, handle: obj.handle ?? deps.memory.ensureHandle(oid)!, ...(nearbyIds.includes(oid) ? { nearby: true } : {}) };
   });
   const neverActed = new Set<string>();
-  const actedLast = new Set<string>();
   for (const oid of presentIds) {
     const session = deps.agents.listSessions(storyId).find((s) => s.role === 'character' && s.npcObjectId === oid);
     const last = session ? deps.threads.lastReply(session.id) : undefined;
     if (!last) neverActed.add(oid);
-    else if (previous && last.turnId === previous.id) actedLast.add(oid);
   }
+  const engaged = engagedIn(deps, storyId, playerId, awakeIds, previous, `${decl.say}\n${decl.do}`);
   const spotlight = new Set(lastBlock.spotlight.map((k) => resolveKey(deps, storyId, k, playerId)).filter((x): x is string => !!x));
   // Who the player's words are meant for (docs/10 §5.1b): when they are for particular people, those answer —
   // not everyone who happens to be new or spoke last round.
@@ -263,20 +341,20 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
     ? NO_DIRECTION
     : opts.replay
       ? opts.replay.direction
-      : await resolveDirection(deps, story, turn, decl, { presentIds, playerId, lastRound: previous, signal });
+      : await resolveDirection(deps, story, turn, decl, { presentIds, nearbyIds: awakeNearby, playerId, lastRound: previous, signal });
   const directed = direction.all || direction.to.length > 0;
   const floor = new Set(opts.floor ?? []);
   const forcedSet = new Set([...(opts.force ?? []), ...floor]);
   const gate = dialogue.length
     ? { called: [] as string[], idle: presentIds, reasons: {} as Record<string, string> } // the wrap-up calls nobody
     : directed
-      ? directedGate(awakeIds, direction, forcedSet, spotlight, mset.maxCharactersPerRound)
+      ? directedGate(awakeIds, awakeNearby, direction, forcedSet, spotlight, mset.maxCharactersPerRound)
       : chooseCallers({
           present: candidates,
           playerText: `${decl.say}\n${decl.do}`,
           spotlight,
           neverActed,
-          actedLastRound: actedLast,
+          engaged,
           forced: forcedSet,
           cap: mset.maxCharactersPerRound,
         });
@@ -325,17 +403,22 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
     );
   }
   const byId = new Map(results.map((r) => [r.objectId, r]));
-  const declarations: Declaration[] = presentIds.map((oid) => {
+  const declarations: Declaration[] = [...presentIds, ...nearbyIds.filter((oid) => byId.has(oid))].map((oid) => {
     const r = byId.get(oid);
     if (!r && oid === partnerId && partnerAct) return { objectId: oid, status: 'acted', intent: partnerAct };
     if (!r) return { objectId: oid, status: 'idle' };
     if (!r.reply) return { objectId: oid, status: 'unavailable' };
+    const moving = { ...(r.reply.leave ? { leave: r.reply.leave } : {}), ...(r.reply.sleep ? { sleep: true } : {}) };
+    if (r.reply.pass) return { objectId: oid, status: 'passed', state: r.reply.state, ...moving };
     return {
       objectId: oid,
       status: 'acted',
       say: r.reply.say,
       to: r.reply.to,
       intent: r.reply.intent,
+      ...(r.reply.want ? { want: r.reply.want } : {}),
+      ...(r.reply.keep ? { keep: r.reply.keep } : {}),
+      ...moving,
       state: r.reply.state,
       ...(mixedBeats(r.reply.beats) ? { beats: r.reply.beats } : {}),
       ...(focus.get(oid) ? { focus: focus.get(oid) } : {}),
@@ -362,11 +445,11 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
       ? `The player character's sheet lacks ${[!playerSheet.appearance.trim() && 'an appearance', !playerSheet.pronouns.trim() && 'pronouns'].filter(Boolean).join(' and ')}: add ${!playerSheet.appearance.trim() && !playerSheet.pronouns.trim() ? 'them' : 'it'} in the block's "player" field, from what the story has established.`
       : undefined;
   if (playerAsk) context = context ? `${context}\n\n${playerAsk}` : playerAsk;
-  // The order the narrator tells them in: whoever the player spoke to answers first, the rest in this round's order.
-  const acting = declarations.filter((d) => d.status !== 'idle').map((d) => d.objectId);
+  // The order the narrator reads them in: whoever the player spoke to first, the rest in this round's order.
+  const acting = declarations.filter((d) => d.status !== 'idle' && d.status !== 'passed').map((d) => d.objectId);
   const spokenTo = direction.all ? [] : direction.to;
   const order = [...acting.filter((x) => spokenTo.includes(x)), ...acting.filter((x) => !spokenTo.includes(x))];
-  const nCall = buildNarratorCall(deps, { storyId, player: { ...decl, ...(playerTo ? { to: playerTo } : {}) }, presentIds, declarations, order, situationTags: lastBlock.tags, context });
+  const nCall = buildNarratorCall(deps, { storyId, player: { ...decl, ...(playerTo ? { to: playerTo } : {}) }, presentIds, nearbyIds, declarations, order, situationTags: lastBlock.tags, context });
   const narrator = new Storyteller({ session: deps.agents.getSession(nCall.sessionId)!, bound: narratorBound, threadLog: deps.threadLog, storyId });
   const narratorText = opts.replay
     ? await replayNarration(deps, story, turn, nCall.roundMessage, opts.replay, signal)
@@ -399,7 +482,7 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
     stage('distributor');
     out.status('sorting out what everyone noticed…');
     try {
-      block = await distribute(deps, story, turn, prose, presentIds, playerId, signal);
+      block = await distribute(deps, story, turn, prose, presentIds, nearbyIds, playerId, signal);
       blockSource = 'distributor';
     } catch (err) {
       if (signal.aborted) throw err;
@@ -408,6 +491,15 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
       blockSource = 'fallback';
       blockProblems = [`distributor: ${(err as Error).message}`];
     }
+  }
+
+  // ---- 4b. The record check (docs/10 §5.3): what the block left out is read from the prose, in one light call ----
+  const gapInput = { who: [...presentIds, ...nearbyIds], declarations, prose, resolve: (k: string) => resolveKey(deps, storyId, k, playerId) };
+  const gaps = gapsOf(deps, storyId, block, gapInput);
+  if (hasGaps(gaps) && blockSource !== 'fallback') {
+    stage('record check');
+    out.status('checking who went where…');
+    block = await fillGaps(deps, story, turn, block, gaps, gapInput, signal);
   }
 
   // ---- 5. Commit, all at once ----
@@ -442,9 +534,13 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
     // Places and things (docs/10 §5.1d): existing ones are matched, not named afresh; gone ones are marked gone.
     const { gone: goneIds } = applyObjects(deps, storyId, block.objects);
     const current = () => deps.stories.getScene(deps.stories.getStory(storyId)!.currentSceneId!)!;
+    /** The roll call by object id (docs/10 §5.1g); "cast.exit" is the short way to say away. */
+    const roll = new Map<string, RollEntry>();
     for (const key of block.cast.exit) {
       const oid = resolveKey(deps, storyId, key, playerId);
-      if (oid && oid !== 'world' && oid !== playerId) deps.stories.removeActiveNpc(current().id, oid);
+      if (!oid || oid === 'world' || oid === playerId) continue;
+      deps.stories.removeActiveNpc(current().id, oid);
+      roll.set(oid, { place: 'away' });
     }
     const entered: string[] = [];
     const arrivals: [string, (typeof block.cast.enter)[number]][] = [];
@@ -481,13 +577,25 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
       if (sheet && !sheet.seeded && !sheet.description.trim()) seedQueue.push(oid);
     }
     // Who falls asleep, passes out or wakes (docs/10 §5.1f), once newcomers exist.
+    for (const [key, entry] of Object.entries(block.roll)) {
+      const oid = resolveKey(deps, storyId, key, playerId);
+      if (oid === playerId && oid) continue; // the player is where the scene is
+      if (!oid || oid === 'world' || !deps.sheets.get(oid)) blockProblems.push(`roll: unknown '${key}'`);
+      else roll.set(oid, { ...roll.get(oid), ...entry });
+    }
+    // Nobody recorded what became of them: what they themselves set out to do stands.
+    for (const d of declarations) {
+      if (!roll.get(d.objectId)?.place && d.leave) roll.set(d.objectId, { ...roll.get(d.objectId), place: 'away', ...(d.leave === 'elsewhere' ? {} : { where: d.leave }) });
+      if (!roll.get(d.objectId)?.awareness && d.sleep) roll.set(d.objectId, { ...roll.get(d.objectId), awareness: 'asleep' });
+    }
     for (const [key, raw] of Object.entries(block.awareness)) {
       const oid = resolveKey(deps, storyId, key, playerId);
       const to = normalizeAwareness(raw);
       if (!oid || oid === 'world' || oid === playerId || !deps.sheets.get(oid)) blockProblems.push(`awareness: unknown '${key}'`);
       else if (!to) blockProblems.push(`awareness: '${raw}' for ${key} is not awake, asleep or unconscious`);
-      else deps.sheets.upsert(storyId, oid, { awareness: to });
+      else if (!roll.get(oid)?.awareness) deps.sheets.upsert(storyId, oid, { awareness: to });
     }
+    for (const [oid, entry] of roll) if (entry.awareness) deps.sheets.upsert(storyId, oid, { awareness: entry.awareness });
     // Once everyone has entered (two newcomers may be family): their ties, whom they already know by name, and
     // who already knows theirs (docs/11 §2.5, §2.6).
     for (const [oid, e] of arrivals) {
@@ -507,6 +615,27 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
     if (block.scene.break) {
       breakScene(deps, storyId, { title: block.scene.title, carryNpcs: current().activeNpcIds });
     }
+    // Where everyone is now (docs/10 §5.1g), after the scene moved: this round, not the next.
+    const placeOf = (oid: string): Place => (current().activeNpcIds.includes(oid) ? 'here' : deps.sheets.get(oid)?.nearby ? 'nearby' : 'away');
+    const cameNear: string[] = [];
+    const wentFar: string[] = [];
+    for (const [oid, entry] of roll) {
+      const place = entry.place ?? placeOf(oid);
+      const was = placeOf(oid);
+      if (place === 'here') {
+        if (was !== 'here') {
+          deps.stories.addActiveNpc(current().id, oid);
+          if (!presentIds.includes(oid) && !entered.includes(oid)) entered.push(oid);
+        }
+      } else if (was === 'here') deps.stories.removeActiveNpc(current().id, oid);
+      if (place === 'nearby' && !presentIds.includes(oid) && !nearbyIds.includes(oid)) cameNear.push(oid);
+      if (place === 'away' && nearbyIds.includes(oid)) wentFar.push(oid);
+      deps.sheets.upsert(storyId, oid, { nearby: place === 'nearby', whereabouts: place === 'here' ? '' : entry.where ?? (place === was ? deps.sheets.get(oid)!.whereabouts : '') });
+      changedIds.add(oid);
+    }
+    for (const oid of current().activeNpcIds) if (deps.sheets.get(oid)?.nearby || deps.sheets.get(oid)?.whereabouts) deps.sheets.upsert(storyId, oid, { nearby: false, whereabouts: '' });
+    const goneNow = presentIds.filter((oid) => placeOf(oid) !== 'here');
+
     if (block.scene.location) {
       let loc: string | undefined = matchObject(deps, storyId, block.scene.location).obj?.id;
       if (!loc) {
@@ -561,7 +690,6 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
       if (r.reply.state) proposals.push({ change: { holder: r.objectId, key: STATE_KEY, op: 'set', value: r.reply.state }, by: 'self', proposer: r.objectId });
     }
     // The world's values as the narrator states them, every round (docs/11 §4.10): one that differs is a change.
-    const stated = new Set<string>();
     const restated = new Set<string>();
     for (const [key, raw] of Object.entries(block.world)) {
       const def = matchDef(defsByKey.values(), key);
@@ -569,7 +697,6 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
         notApplied.push(def ? `'${key}' is not a world variable (put it in "vars" with "who")` : `there is no variable '${key}'`);
         continue;
       }
-      stated.add(def.key);
       if (!def.changedBy.includes('narrator')) continue;
       const read = coerce(def, raw);
       if (read.ok && JSON.stringify(read.value) === JSON.stringify(valueOf(deps, storyId, def, 'world'))) continue; // as it was
@@ -577,10 +704,7 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
       proposals.push({ change: { holder: 'world', key: def.key, op: 'set', value: raw }, by: 'narrator' });
     }
     for (const v of block.vars.map(spelled)) {
-      if (defsByKey.get(v.key)?.scope === 'world') {
-        stated.add(v.key);
-        if (restated.has(v.key)) continue; // "world" already says where it ends up
-      }
+      if (defsByKey.get(v.key)?.scope === 'world' && restated.has(v.key)) continue; // "world" already says where it ends up
       const who = defsByKey.get(v.key)?.scope === 'world' ? 'world' : v.who ? resolveKey(deps, storyId, v.who, playerId) : undefined;
       const holder = who ? holderOf(who, v) : undefined;
       const op = holder ? entryToOp(v, holder) : undefined;
@@ -599,18 +723,18 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
     }
     for (const [key, text] of Object.entries(block.state)) {
       const holder = resolveKey(deps, storyId, key, playerId);
-      if (holder && holder !== 'world') proposals.push({ change: { holder, key: STATE_KEY, op: 'set', value: text }, by: 'narrator' });
+      if (holder && holder !== 'world' && !roll.get(holder)?.state) proposals.push({ change: { holder, key: STATE_KEY, op: 'set', value: text }, by: 'narrator' });
+    }
+    for (const [oid, entry] of roll) {
+      if (entry.state && entry.state !== deps.sheets.get(oid)?.state) proposals.push({ change: { holder: oid, key: STATE_KEY, op: 'set', value: entry.state }, by: 'narrator' });
     }
     outcomes = applyChanges(deps, storyId, proposals, turn.id);
     for (const o of outcomes) {
       if (o.proposal.by === 'narrator' && o.result === 'rejected') notApplied.push(o.proposal.change.key === STATE_KEY ? `a state: ${o.reason}` : `${o.proposal.change.key}: ${o.reason}`);
     }
-    const unstated = [...defsByKey.values()].filter((d) => d.scope === 'world' && d.changedBy.includes('narrator') && !stated.has(d.key)).map((d) => d.key);
     if (notApplied.length) queueForNarrator(deps, storyId, `Note: not applied from your last round block: ${[...new Set(notApplied)].join('; ')}. If it still holds, give it again, corrected.`, turn.id);
-    if (unstated.length && blockSource === 'narrator') {
-      blockProblems.push(`world: no value for ${unstated.join(', ')}`);
-      queueForNarrator(deps, storyId, `Note: your last round block's "world" gave no value for ${unstated.join(', ')}. State every world variable each round; if it should have changed meanwhile, bring it up to date now.`, turn.id);
-    }
+    const reminders = blockSource === 'narrator' ? recordReminders(deps, gaps, declarations, prose, placeOf) : [];
+    if (reminders.length) queueForNarrator(deps, storyId, `Note: ${reminders.join(' ')}`, turn.id);
     for (const o of outcomes) {
       const hid = o.proposal.change.holder;
       const pair = relationParts(hid);
@@ -664,17 +788,23 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
       }
     }
     // What was said aloud, each speaker's lines kept apart and in order (docs/10 §6).
+    // The characters' lines are the ones in the prose, whatever they declared (docs/10 §5.2).
+    const said = finalLines(deps, block, declarations, prose, (k) => resolveKey(deps, storyId, k, playerId), playerId);
     const speeches: { from: string; to?: string; say: string; line: string }[] = [];
     if (decl.say) speeches.push({ from: 'player', say: decl.say, line: playerSpoken, ...(playerTo ? { to: playerTo } : {}) });
-    for (const d of declarations) {
-      if (d.status === 'acted' && d.say?.trim()) speeches.push({ from: d.objectId, to: d.to, say: d.say.trim(), line: spokenLines(d.beats, d.say) });
-    }
+    for (const l of said) speeches.push(l);
+    /** What a speaker's own words came to: told when they differ from what it declared, or it declared none. */
+    const ownWords = (oid: string): string | undefined => {
+      const lines = said.filter((l) => l.from === oid).map((l) => l.say);
+      const meant = declarations.find((d) => d.objectId === oid)?.say?.trim();
+      return meant ? speechNote(meant, lines) : lines.length ? `You said: ${lines.map((x) => `"${x}"`).join(' … ')}` : undefined;
+    };
     // Names (docs/11 §2.5): a name said aloud is learned by everyone who heard it; the player also learns the
     // names the prose shows. Learned before the briefs are written, so a brief may use a name just heard.
     if (namesOn(deps, storyId)) {
       for (const sp of speeches) {
         const speaker = sp.from === 'player' ? playerId : sp.from;
-        learnFromSpeech(deps, storyId, [...awakeIds, playerId].filter((x) => x && x !== speaker), sp.say, turn.id);
+        learnFromSpeech(deps, storyId, [...awakeIds, ...awakeNearby.filter((x) => roll.get(x)?.hears), playerId].filter((x) => x && x !== speaker), sp.say, turn.id);
       }
       if (playerId) learnFromSpeech(deps, storyId, [playerId], prose, turn.id);
     }
@@ -682,7 +812,11 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
     const heardPlayerAlready = new Set(heardNow ? results.filter((r) => r.reply).map((r) => r.objectId) : []);
     const awarenessNow = (oid: string): Awareness => deps.sheets.get(oid)?.awareness ?? 'awake';
     const sleptThrough: string[] = [];
-    for (const oid of presentIds) {
+    const locName = () => (current().locationObjectId ? deps.memory.getObject(current().locationObjectId!)?.name : undefined);
+    // Someone nearby hears of the round only when something of it reached them: they took part, overheard, or were
+    // given a brief (docs/10 §5.1g).
+    const reached = nearbyIds.filter((oid) => byId.get(oid)?.reply || roll.get(oid)?.hears || briefs.has(oid));
+    for (const oid of [...presentIds, ...reached]) {
       const was = awarenessAtStart.get(oid) ?? 'awake';
       const now = awarenessNow(oid);
       const brief = briefs.get(oid);
@@ -694,9 +828,11 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
         continue;
       }
       const heard = speeches
-        .filter((s) => s.from !== oid && !(s.from === 'player' && heardPlayerAlready.has(oid)))
+        .filter((s) => s.from !== oid && !(s.from === 'player' && heardPlayerAlready.has(oid)) && (presentIds.includes(oid) || roll.get(oid)?.hears))
         .map((s) => `- ${speakerLabel(oid, s.from)}${s.to ? ` (to ${s.to})` : ''}: ${s.line}`);
       const parts = [brief ? maskUnknownNames(deps, storyId, oid, brief) : 'Nothing notable changes for you.'];
+      const own = ownWords(oid);
+      if (own) parts.push(own);
       if (heard.length) parts.push(`Heard:\n${heard.join('\n')}`);
       const turnedOut = outcomeNotes.get(oid);
       if (turnedOut?.length) parts.push(`How your expectations turned out:\n${turnedOut.map((x) => `- ${x}`).join('\n')}`);
@@ -704,19 +840,29 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
       if (notes?.length) parts.push(`About your memory: ${notes.join(' ')}`);
       // They lived through the round, then fell asleep or passed out.
       if (now !== 'awake') parts.push(`Then ${awarenessNote('awake', now).replace(/^You/, 'you')}`);
+      // Where the round left them, when that changed.
+      const place = placeOf(oid);
+      if (presentIds.includes(oid) && place !== 'here') parts.push(leftNote(place, deps.sheets.get(oid)?.whereabouts ?? ''));
+      else if (nearbyIds.includes(oid) && place === 'here') parts.push(`You have come in: you are with the others now${locName() ? `, at ${locName()}` : ''}.`);
       queueForCharacter(deps, storyId, oid, parts.join('\n'), turn.id);
     }
+    for (const oid of cameNear) queueForCharacter(deps, storyId, oid, `You are nearby now${deps.sheets.get(oid)?.whereabouts ? ` (${deps.sheets.get(oid)!.whereabouts})` : ''}, not in the room with the others.`, turn.id);
+    for (const oid of wentFar) queueForCharacter(deps, storyId, oid, leftNote('away', deps.sheets.get(oid)?.whereabouts ?? ''), turn.id);
     if (sleptThrough.length) {
       const who = sleptThrough.map((oid) => `#${deps.memory.getObject(oid)?.handle ?? '?'}`).join(', ');
       blockProblems.push(`briefs: for someone not awake (${who})`);
-      queueForNarrator(deps, storyId, `Note: ${who} ${sleptThrough.length > 1 ? 'are' : 'is'} not awake, so your brief was dropped: they perceive nothing. If something wakes them, set "awareness": "awake" for them in the block, with a brief of what they notice as they come to.`, turn.id);
+      queueForNarrator(deps, storyId, `Note: ${who} ${sleptThrough.length > 1 ? 'are' : 'is'} not awake, so your brief was dropped: they perceive nothing. If something wakes them, mark them "awake" in the roll call, with a brief of what they notice as they come to.`, turn.id);
     }
     for (const oid of entered) {
-      const loc = current().locationObjectId ? deps.memory.getObject(current().locationObjectId!)?.name : undefined;
+      if (reached.includes(oid)) continue; // told above
+      const loc = locName();
       const brief = briefs.get(oid);
       const now = awarenessNow(oid);
       if (now !== 'awake') queueForCharacter(deps, storyId, oid, `You are here${loc ? ` at ${loc}` : ''}, ${now}.`, turn.id);
-      else queueForCharacter(deps, storyId, oid, brief ? maskUnknownNames(deps, storyId, oid, brief) : `You have just arrived${loc ? ` at ${loc}` : ''}.`, turn.id);
+      else {
+        const own = ownWords(oid);
+        queueForCharacter(deps, storyId, oid, [brief ? maskUnknownNames(deps, storyId, oid, brief) : `You have just arrived${loc ? ` at ${loc}` : ''}.`, ...(own ? [own] : [])].join('\n'), turn.id);
+      }
     }
 
     // 5f. The narrator's thread, the clock, the turn.
@@ -769,6 +915,9 @@ export async function runMindsRound(deps: RoundDeps, storyIn: Story, turn: Turn,
         ...(blockProblems.length ? { blockProblems } : {}),
         changes: { applied: count('applied'), clamped: count('clamped'), rejected: count('rejected'), overridden: count('overridden') },
         entered,
+        ...(goneNow.length ? { left: goneNow } : {}),
+        said: said.map(({ from, to, say }) => ({ from, say, ...(to ? { to } : {}) })),
+        ...(hasGaps(gaps) ? { recordGaps: gaps } : {}),
       },
     });
   });
@@ -835,13 +984,14 @@ async function replayNarration(deps: RoundDeps, story: Story, turn: Turn, roundM
   return `${prose}\n\n\`\`\`round\n${JSON.stringify(block)}\n\`\`\``;
 }
 
-async function distribute(deps: RoundDeps, story: Story, turn: Turn, prose: string, presentIds: string[], playerId: string | null, signal: AbortSignal): Promise<RoundBlock> {
+async function distribute(deps: RoundDeps, story: Story, turn: Turn, prose: string, presentIds: string[], nearbyIds: string[], playerId: string | null, signal: AbortSignal): Promise<RoundBlock> {
   const bound = deps.registry.getForRole('distributor', story.settings.roles.distributor);
   const session = deps.agents.ensureSession(story.id, 'distributor', bound.name);
   const defs = deps.variables.listDefs(story.id).filter((d) => d.changedBy.includes('narrator'));
   const user = [
     `The prose of this round:\n${prose}`,
     `Present characters:\n${presentIds.map((oid) => `- ${label(deps, oid)}`).join('\n') || '(none)'}`,
+    ...(nearbyIds.length ? [`Nearby as the round began (in "roll" too):\n${nearbyIds.map((oid) => `- ${label(deps, oid)}`).join('\n')}`] : []),
     `The player character: ${playerId ? label(deps, playerId) : '(not on the roster)'}`,
     `Variables the narrator may change:\n${narratorVariableLines(defs).join('\n') || '(none)'}`,
     ...(worldNow(deps, story.id).length ? [`World variables (state each one's value after this round in "world"):\n${worldNow(deps, story.id).join('\n')}`] : []),

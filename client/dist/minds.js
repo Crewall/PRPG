@@ -68,15 +68,17 @@ export async function openCharacterCard(ctx, objectId, { present = true } = {}) 
   const unknown = !c.isPlayer && (adv ? c.playerKnowsName === false : c.nameKnown === false);
   // Asleep or unconscious: they perceive nothing and can't act until woken (docs/10 §5.1f).
   const out = !c.isPlayer && c.awareness && c.awareness !== 'awake';
+  // Nearby is told apart from away in advanced mode only: you may not know who is behind the door.
+  const place = present ? 'here' : c.nearby ? 'nearby' : 'away';
   const setPresence = async (body) => { try { await api.patch(`/api/stories/${ctx.storyId}/minds/${c.objectId}`, body); m.close(); ctx.refresh(); } catch (e) { alert(e.message); } };
   const presenceRow = c.isPlayer ? null : h('div', { class: 'row card-presence' },
-    h('label', { class: 'inline', title: 'In this scene or elsewhere. The narrator and they are told.' },
-      h('input', { type: 'checkbox', ...(present ? { checked: true } : {}), ...(ctx.busy() ? { disabled: true } : {}), onchange: (e) => setPresence({ here: e.target.checked }) }), ' Here'),
+    h('select', { title: 'In this scene, nearby (out of the room, may overhear) or away. The narrator and they are told.', ...(ctx.busy() ? { disabled: true } : {}), onchange: (e) => setPresence({ place: e.target.value }) },
+      ...[['here', '📍 Here'], ['nearby', '🚪 Nearby'], ['away', '🚶 Away']].map(([v, l]) => h('option', { value: v, ...(place === v ? { selected: true } : {}) }, l))),
     h('select', { title: 'Asleep or unconscious: they perceive nothing and can\'t act until woken', ...(ctx.busy() ? { disabled: true } : {}), onchange: (e) => setPresence({ awareness: e.target.value }) },
       ...[['awake', 'Awake'], ['asleep', '💤 Asleep'], ['unconscious', '😵 Unconscious']].map(([v, l]) => h('option', { value: v, ...((c.awareness || 'awake') === v ? { selected: true } : {}) }, l))),
     helpLink('presence'));
   const m = modal(`${c.isPlayer ? '🎭 ' : ''}${c.name}${c.pronouns ? ` (${c.pronouns})` : ''}`,
-    h('div', { class: 'card-sub' }, `#${c.handle}${c.isPlayer ? ' · your character' : present ? ' · here with you' : ' · not here'}${out ? ` · ${c.awareness}` : ''}${unknown ? (adv ? ` · you don't know this name (to you: ${c.knownAs || 'someone'})` : ' · name unknown to you') : ''}${adv && !c.isPlayer ? (c.seeded ? ' · seeded' : ' · not seeded yet') : ''}`),
+    h('div', { class: 'card-sub' }, `#${c.handle}${c.isPlayer ? ' · your character' : present ? ' · here with you' : `${c.nearby ? ' · nearby' : ' · not here'}${c.whereabouts ? ` (${c.whereabouts})` : ''}`}${out ? ` · ${c.awareness}` : ''}${unknown ? (adv ? ` · you don't know this name (to you: ${c.knownAs || 'someone'})` : ' · name unknown to you') : ''}${adv && !c.isPlayer ? (c.seeded ? ' · seeded' : ' · not seeded yet') : ''}`),
     c.appearance ? h('p', {}, c.appearance) : h('p', { class: 'sub' }, '(no appearance yet)'),
     c.state ? h('p', {}, h('span', { class: 'sub' }, 'State: '), `"${c.state}"`) : null,
     c.description || c.concept ? h('details', { open: c.isPlayer ? null : true }, h('summary', { class: 'sub' }, c.isPlayer ? 'Who you are' : 'Who they are (private)'), h('p', { class: 'prose' }, c.description || c.concept)) : null,
@@ -246,7 +248,7 @@ export async function openSheetEditor(ctx, objectId) {
 const KINDS = [['agenda', 'Agenda'], ['opinion', 'Opinion'], ['feeling', 'Feeling'], ['note', 'Note'], ['expectation', 'Expectation']];
 const HOPE_OPTS = [['neutral', 'just foresees it'], ['hope', 'hopes for it'], ['fear', 'fears it']];
 const HORIZON_OPTS = [['soon', 'soon'], ['today', 'today'], ['later', 'later']];
-const STATUS_WORD = { revised: 'replaced', faded: 'faded', revoked: 'forgotten', met: 'came true', partly: 'partly came true', missed: 'didn\'t happen', moot: 'no longer in question', expired: 'ran out' };
+const STATUS_WORD = { revised: 'replaced', faded: 'faded', revoked: 'forgotten', met: 'came true', partly: 'partly came true', done: 'done', displaced: 'gave way to another goal', missed: 'didn\'t happen', moot: 'no longer in question', expired: 'ran out' };
 
 /** An expectation's extra fields: how sure, hope or fear, horizon (docs/11 §5.11). */
 function expectationFields(t = {}) {
@@ -749,7 +751,8 @@ export async function renderCastTab(ctx, body) {
     h('div', { class: 'mem-head', onclick: () => openCharacterCard(ctx, c.objectId, { present: present.has(c.objectId) }) },
       h('div', {}, h('b', {}, `${c.isPlayer ? '🎭 ' : ''}${c.name}`), c.pronouns ? h('span', { class: 'sub' }, ` (${c.pronouns})`) : null, ctx.marks?.(c.objectId) || null,
         h('div', { class: 'sub' }, [c.appearance, adv && c.state ? `State: "${c.state}"` : ''].filter(Boolean).join(' · ') || '—')),
-      h('span', { class: 'sub' }, c.isPlayer ? 'you' : present.has(c.objectId) ? `here${c.awareness && c.awareness !== 'awake' ? ` · ${c.awareness}` : ''}` : 'away')));
+      h('span', { class: 'sub' }, c.isPlayer ? 'you' : present.has(c.objectId) ? `here${c.awareness && c.awareness !== 'awake' ? ` · ${c.awareness}` : ''}` 
+        : `${c.nearby ? 'nearby' : 'away'}${c.whereabouts ? ` · ${c.whereabouts}` : ''}`)));
   const chars = view.characters;
   const here = chars.filter((c) => c.isPlayer || present.has(c.objectId));
   const away = chars.filter((c) => !c.isPlayer && !present.has(c.objectId));

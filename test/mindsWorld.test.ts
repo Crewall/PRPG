@@ -57,16 +57,17 @@ describe('world variables', () => {
     h.script.narrator.push(round('Q.', { briefs: {}, world: { time: 'late' }, vars: [{ who: '#marta', key: 'courage', set: 3 }] }));
     const c = await h.play('I wait.');
     expect(value('time')).toBeUndefined();
-    expect(c.final?.meta.blockProblems).toContain('world: no value for alarm');
+    expect(c.final?.meta.recordGaps).toMatchObject({ world: ['alarm'] });
     quiet();
     h.script.narrator.push(round('Q2.', { briefs: {}, world: { time: 9, alarm: 8 } }));
     await h.play('I wait.');
     expect(narratorAsk()).toContain("Note: not applied from your last round block: time: must be a number; courage: there is no variable 'courage'.");
-    expect(narratorAsk()).toContain('gave no value for alarm');
+    expect(narratorAsk()).toContain('"world" for alarm');
     quiet();
     h.script.narrator.push(round('Q3.', { briefs: {}, world: { time: 9, alarm: 8 } }));
     await h.play('I wait.');
-    expect(narratorAsk()).not.toContain('Note:');
+    expect(narratorAsk()).not.toContain('not applied');
+    expect(narratorAsk()).not.toContain('"world" for');
   });
 });
 

@@ -581,6 +581,9 @@ export interface CharacterView {
   pronouns: string;
   /** awake | asleep | unconscious: anyone present can see it (docs/10 §5.1f). */
   awareness: Awareness;
+  /** Advanced view: out of the room but near, and where someone not here is (docs/10 §5.1g). */
+  nearby?: boolean;
+  whereabouts?: string;
   /** What strangers call them. */
   knownAs: string;
   /** Whether the viewing player knows this name (`name` is then the real name; otherwise the known-as label). */
@@ -680,6 +683,7 @@ export function mindsView(deps: MindsDeps, storyId: string, viewer: Viewer): { c
       pronouns: sheet.pronouns,
       // Visible to anyone present: asleep, unconscious (docs/10 §5.1f).
       awareness: sheet.awareness,
+      ...(viewer.kind === 'advanced' ? { nearby: sheet.nearby, whereabouts: sheet.whereabouts } : {}),
       knownAs: sheet.knownAs,
       nameKnown: viewer.kind === 'player' ? known : true,
       ...(viewer.kind === 'advanced' ? { realName: obj.name, playerKnowsName: known } : {}),

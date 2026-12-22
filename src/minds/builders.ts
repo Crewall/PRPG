@@ -11,6 +11,8 @@ import { STATE_KEY, appliesTo, canSee, holdsRelation, relationHolder, relationPa
 import type { HolderInfo, VariableDef, Viewer } from './variables.ts';
 import { MAX_REVIEW, NARRATOR_SEES, alwaysOn, selectRecall, tagsMentioned, thoughtHandle } from './thoughts.ts';
 import { clampWords } from './text.ts';
+import { WEIGHT } from './focus.ts';
+import type { Focus } from './focus.ts';
 import { knowsName, knownNames, namesOn } from './names.ts';
 import { tieLines, tieSummary } from './ties.ts';
 import { placesAndThings } from './places.ts';
@@ -42,6 +44,8 @@ export interface HereInfo {
   /** Others present, the player character included: their public profile. */
   present: { handle: string; name: string; appearance: string; pronouns?: string; visibly?: string; nameKnown?: boolean; awareness?: 'asleep' | 'unconscious' }[];
   items: { handle: string; name: string; line?: string }[];
+  /** The viewer is not in the room but nearby (docs/10 §5.1g): where. */
+  viewerNearby?: string;
 }
 
 export interface CharacterCallInput {
@@ -73,11 +77,18 @@ export interface PreparedCall {
 /** A present character's declaration this round, as the narrator receives it. */
 export interface Declaration {
   objectId: string;
-  status: 'acted' | 'idle' | 'unavailable';
+  /** passed: called, and stays out of it. */
+  status: 'acted' | 'passed' | 'idle' | 'unavailable';
   say?: string;
   to?: string;
   intent?: string;
+  /** What it is after, and how it comes across; the line that must stay word for word (docs/10 §5.2). */
+  want?: string;
+  keep?: string;
   state?: string;
+  /** Leaving the place: where to; lying down to sleep (docs/10 §5.1g). */
+  leave?: string;
+  sleep?: boolean;
   /** Words and actions in order, when the reply gave them so (docs/10 §6). */
   beats?: Beat[];
   /** Its focus this round (docs/10 §5.1e). */
@@ -90,6 +101,8 @@ export interface NarratorCallInput {
   player: { say?: string; do?: string; ooc?: string; to?: string; beats?: Beat[] };
   /** Present characters (not the player), in scene order. */
   presentIds: string[];
+  /** Characters nearby (docs/10 §5.1g): not in the room, may overhear or come in. */
+  nearbyIds?: string[];
   declarations: Declaration[];
   /** The characters who act, in the order the narrator should tell them (docs/10 §5.1): new every round. */
   order?: string[];
@@ -336,6 +349,11 @@ function proposalNotes(deps: ThreadDeps, storyId: string, objectId: string, last
  */
 export function renderHere(here: HereInfo): string {
   const loc = here.location;
+  if (here.viewerNearby !== undefined) {
+    // Not in the room (docs/10 §5.1g): who is there, not what they look like right now.
+    const others = [...here.present].sort((a, b) => a.handle.localeCompare(b.handle)).map((p) => (p.nameKnown === false ? h(p.handle) : `${h(p.handle)} ${p.name}`));
+    return `You are nearby${here.viewerNearby ? `, ${here.viewerNearby}` : ''}: not in the room with the others, who can't see you. You may overhear, call out, or go in.${others.length ? `\n${loc ? `At ${h(loc.handle)} (${loc.name})` : 'In there'}: ${others.join(', ')}.` : ''}`;
+  }
   const lines = [`Here: ${loc ? `${h(loc.handle)} (${loc.name})${loc.line ? ` — ${loc.line}` : ''}` : 'an unnamed place'}`];
   for (const p of [...here.present].sort((a, b) => a.handle.localeCompare(b.handle))) {
     // A name the viewer hasn't learned stays out (docs/11 §2.5): the handle is made from what they look like.
@@ -509,13 +527,29 @@ function sheetBlock(deps: ThreadDeps, storyId: string, defs: VariableDef[], hold
   }
   lines.push(`  State: ${sheet?.state ? `"${sheet.state}"` : '(none noted)'}`);
   if (sheet && sheet.awareness !== 'awake') {
-    lines.push(`  ${sheet.awareness === 'asleep' ? 'Asleep' : 'Unconscious'}: perceives nothing and can't act. If something wakes them, set "awareness": "awake" for them in the block and brief what they notice as they come to.`);
+    lines.push(`  ${sheet.awareness === 'asleep' ? 'Asleep' : 'Unconscious'}: perceives nothing and can't act. If something wakes them, mark them "awake" in the roll call and brief what they notice as they come to.`);
   }
   const values = valueLine(deps, storyId, defs, holder, { kind: 'narrator' }, true);
   if (values) lines.push(`  Variables: ${values}`);
   const toward = relationLine(deps, storyId, defs, holdersFor(deps, storyId), holder.id, others, { kind: 'narrator' });
   if (toward) lines.push(`  Toward others: ${toward}`);
   return lines;
+}
+
+/** How many characters who are elsewhere the narrator is reminded of. */
+const MAX_ELSEWHERE = 12;
+
+/** A character who isn't involved this round, in one line. */
+function briefLine(deps: ThreadDeps, storyId: string, defs: VariableDef[], holder: HolderInfo, others: string[]): string {
+  const obj = deps.memory.getObject(holder.id);
+  const sheet = deps.sheets.get(holder.id);
+  const known = namesOn(deps, storyId) && sheet?.knownAs ? `, known to strangers as ${sheet.knownAs}` : '';
+  const values = valueLine(deps, storyId, defs, holder, { kind: 'narrator' }, true);
+  const who = (sheet?.concept.trim() || sheet?.description.trim() || '').replace(/\s+/g, ' ');
+  const nature = sheet?.nature.trim() ? ` Nature: ${sentence(clampWords(sheet.nature.trim().replace(/\s+/g, ' '), 14).text)}` : '';
+  const awareness = sheet && sheet.awareness !== 'awake' ? ` ${sheet.awareness === 'asleep' ? 'Asleep' : 'Unconscious'}: perceives nothing, does nothing.` : '';
+  const toward = relationLine(deps, storyId, defs, holdersFor(deps, storyId), holder.id, others, { kind: 'narrator' });
+  return `- ${h(holder.handle)} (${obj?.name ?? '?'}${sheet?.pronouns ? `, ${sheet.pronouns}` : ''}${known})${sheet?.appearance ? ` — ${sentence(clampWords(sheet.appearance, 20).text)}` : ''}${who ? ` Who: ${sentence(clampWords(who, 25).text)}` : ''}${nature}${sheet?.state ? ` State: "${sheet.state}"` : ''}${values ? ` Variables: ${values}.` : ''}${toward ? ` Toward others: ${toward}.` : ''}${awareness}`;
 }
 
 /** The world variables the narrator keeps, each with its value now and when it changes (docs/11 §4.10). */
@@ -555,31 +589,56 @@ export function buildNarratorCall(deps: ThreadDeps, input: NarratorCallInput): P
   if (player) parts.push(sheetBlock(deps, storyId, defs, holders.get(player.objectId)!, false, everyone).join('\n'));
 
   const byId = new Map(input.declarations.map((d) => [d.objectId, d]));
-  const present = input.presentIds.filter((id) => id !== player?.objectId && holders.has(id));
-  if (present.length) {
-    const blocks = present.map((oid) => {
-      const lines = sheetBlock(deps, storyId, defs, holders.get(oid)!, true, everyone);
-      const d = byId.get(oid);
-      if (!d || d.status === 'idle') lines.push('  This round: not acting.');
-      else if (d.status === 'unavailable') lines.push('  This round: unavailable (voice them briefly yourself, in character).');
-      else if (d.beats?.length) {
-        // In the order the character gave (docs/10 §6).
-        const seq = d.beats.map((b) => (b.kind === 'say' ? `says "${b.text}"` : `tries: ${b.text}`)).join(' → ');
-        lines.push(`  This round, in this order${d.to ? ` (speaking to ${d.to})` : ''}: ${seq}${d.state?.trim() ? ` · feels: "${d.state.trim()}"` : ''}`);
-      } else {
-        const bits = [
-          d.say?.trim() ? `says "${d.say.trim()}"${d.to ? ` to ${d.to}` : ''}` : 'says nothing',
-          d.intent?.trim() ? `tries: ${d.intent.trim()}` : '',
-          d.state?.trim() ? `feels: "${d.state.trim()}"` : '',
-        ].filter(Boolean);
-        lines.push(`  This round: ${bits.join(' · ')}`);
-      }
-      return lines.join('\n');
-    });
-    parts.push(`Characters present:\n${blocks.join('\n')}`);
-    // Said outright, or the narrator falls back on the order of its own earlier rounds (settled after a play test).
-    const acting = (input.order ?? []).filter((oid) => present.includes(oid));
-    if (acting.length >= 2) parts.push(`Order this round: ${acting.map((oid) => h(holders.get(oid)?.handle)).join(' → ')}. Tell what they say and do in this order; a quick reaction may still cut in.`);
+  const inScene = input.presentIds.filter((id) => id !== player?.objectId && holders.has(id));
+  const nearby = (input.nearbyIds ?? []).filter((id) => holders.has(id) && !inScene.includes(id));
+  /** What a character brings to the round, as material for the scene (docs/10 §5.2). */
+  const declared = (d: Declaration): string[] => {
+    if (d.status === 'unavailable') return ['  This round: unavailable (voice them briefly yourself, in character).'];
+    const out: string[] = [];
+    const feels = d.state?.trim() ? ` · feels: "${d.state.trim()}"` : '';
+    if (d.beats?.length) {
+      // In the order the character gave (docs/10 §6).
+      const seq = d.beats.map((b) => (b.kind === 'say' ? `says "${b.text}"` : `tries: ${b.text}`)).join(' → ');
+      out.push(`  This round, in this order${d.to ? ` (speaking to ${d.to})` : ''}: ${seq}${feels}`);
+    } else {
+      const bits = [d.say?.trim() ? `says "${d.say.trim()}"${d.to ? ` to ${d.to}` : ''}` : 'says nothing', d.intent?.trim() ? `tries: ${d.intent.trim()}` : ''].filter(Boolean);
+      out.push(`  This round: ${bits.join(' · ')}${feels}`);
+    }
+    if (d.want?.trim()) out.push(`  Wants: ${d.want.trim()}`);
+    if (d.keep?.trim()) out.push(`  Must stay word for word: "${d.keep.trim()}"`);
+    if (d.leave?.trim()) out.push(`  Leaves: ${d.leave.trim()}`);
+    if (d.sleep) out.push('  Lies down to sleep.');
+    if (d.focus) out.push(`  Weight: ${WEIGHT[d.focus as Focus] ?? d.focus}`);
+    return out;
+  };
+  // Those who bring something get their full sheet; the rest one line each, or the prose owes everyone a paragraph
+  // (settled after a play test).
+  const involved = (oid: string) => {
+    const d = byId.get(oid);
+    return !!d && d.status !== 'idle' && d.status !== 'passed';
+  };
+  const order = [...(input.order ?? []).filter((oid) => inScene.includes(oid)), ...inScene.filter((oid) => !(input.order ?? []).includes(oid))];
+  const acting = order.filter(involved);
+  if (acting.length) parts.push(`Characters in this moment:\n${acting.map((oid) => [...sheetBlock(deps, storyId, defs, holders.get(oid)!, true, everyone), ...declared(byId.get(oid)!)].join('\n')).join('\n')}`);
+  const rest = order.filter((oid) => !involved(oid));
+  if (rest.length) parts.push(`Also here, not involved (no need to mention them; a look or a word from them only if it serves the scene):\n${rest.map((oid) => briefLine(deps, storyId, defs, holders.get(oid)!, everyone)).join('\n')}`);
+  if (nearby.length) {
+    parts.push(
+      `Nearby, not in the room (they may overhear, or come in):\n${nearby
+        .map((oid) => {
+          const where = deps.sheets.get(oid)?.whereabouts;
+          const line = `${briefLine(deps, storyId, defs, holders.get(oid)!, everyone)}${where ? ` Where: ${where}.` : ''}`;
+          return involved(oid) ? [line, ...declared(byId.get(oid)!)].join('\n') : line;
+        })
+        .join('\n')}`,
+    );
+  }
+  const elsewhere = deps.sheets
+    .listForStory(storyId)
+    .filter((x) => !x.isPlayer && holders.has(x.objectId) && !inScene.includes(x.objectId) && !nearby.includes(x.objectId))
+    .slice(-MAX_ELSEWHERE);
+  if (elsewhere.length) {
+    parts.push(`Elsewhere (bring one back only when the story does): ${elsewhere.map((x) => `${h(holders.get(x.objectId)?.handle)} (${deps.memory.getObject(x.objectId)?.name ?? '?'}${x.whereabouts ? `, ${x.whereabouts}` : ''})`).join(', ')}`);
   }
 
   // Places and things with their #handles, so the block reuses them instead of naming them afresh (docs/10 §5.1d).
@@ -592,20 +651,27 @@ export function buildNarratorCall(deps: ThreadDeps, input: NarratorCallInput): P
 
   // The narrator's own notes, recalled by the same rules as characters' thoughts.
   const active = new Set<string>(input.situationTags ?? []);
-  for (const oid of present) active.add(`#${holders.get(oid)?.handle}`);
-  const declared = [p.say ?? '', p.do ?? '', ...input.declarations.flatMap((d) => [d.say ?? '', d.intent ?? ''])].join('\n');
-  const chosen = chooseThoughts(deps, storyId, NARRATOR_OWNER, threadWindow(deps, recap, log), active, declared, story.settings.minds.thoughtRecallTokens);
+  for (const oid of inScene) active.add(`#${holders.get(oid)?.handle}`);
+  const words = [p.say ?? '', p.do ?? '', ...input.declarations.flatMap((d) => [d.say ?? '', d.intent ?? ''])].join('\n');
+  const chosen = chooseThoughts(deps, storyId, NARRATOR_OWNER, threadWindow(deps, recap, log), active, words, story.settings.minds.thoughtRecallTokens);
   const notes = [...chosen.pinnedNew, ...chosen.fresh, ...chosen.recalled];
   if (notes.length) parts.push(`Your notes in mind:\n${notes.map(chosen.render).join('\n')}`);
 
   const tagsInUse = new Set<string>();
-  for (const oid of present) for (const v of deps.thoughts.vocabulary(storyId, oid)) tagsInUse.add(v.tag);
+  for (const oid of inScene) for (const v of deps.thoughts.vocabulary(storyId, oid)) tagsInUse.add(v.tag);
   for (const v of chosen.vocabulary) tagsInUse.add(v);
   if (tagsInUse.size) parts.push(`Tags in use (reuse these): ${[...tagsInUse].sort().join(', ')}`);
 
   const worldLines = worldNow(deps, storyId);
   if (worldLines.length) parts.push(`World variables: in "world", state each one's value as it stands after this round, changed or not (the value itself, not a step):\n${worldLines.join('\n')}`);
-  parts.push('Write the prose for the player, then the ```round block.');
+  const onRoll = [...inScene, ...nearby].map((oid) => h(holders.get(oid)?.handle));
+  if (onRoll.length) {
+    parts.push(`Roll call: in "roll", say for each of ${onRoll.join(', ')} where they are when your prose ends ("here" with the player, "nearby" or "away", and "where"), whether they are awake, and their state if it changed. If the player goes somewhere else, only those who come along are "here".`);
+  }
+  // Last, where it weighs most: older rounds in this thread may show another way of telling it (docs/10 §5.2).
+  parts.push(
+    `Write one scene for the player${acting.length > 1 ? ', not a paragraph per character: people answer, interrupt and react to each other, and each gets only the room this moment gives them' : ''}. What the characters bring is your material; shape it. Then the \`\`\`round block, with every line of dialogue of the prose in "said".`,
+  );
   const roundMessage = parts.join('\n\n');
   return {
     sessionId,
@@ -655,8 +721,11 @@ export function hereFromScene(deps: ThreadDeps & { stories: MindsDeps['stories']
   const loc = scene?.locationObjectId ? deps.memory.getObject(scene.locationObjectId) : undefined;
   const defs = deps.variables.listDefs(storyId);
   const holders = holdersFor(deps, storyId);
+  const viewer = deps.sheets.get(objectId);
+  const viewerNearby = viewer?.nearby && !viewer.isPlayer && !(scene?.activeNpcIds ?? []).includes(objectId) ? viewer.whereabouts : undefined;
   const oneLine = (text: string | undefined, words: number) => (text?.trim() ? clampWords(text.replace(/\s+/g, ' ').trim(), words).text.replace(/[.\s]+$/, '') : undefined);
   return {
+    ...(viewerNearby !== undefined ? { viewerNearby } : {}),
     location: loc ? { handle: deps.memory.ensureHandle(loc.id) ?? '', name: loc.name, line: oneLine(loc.summary, 25) } : undefined,
     present: [...present]
       .map((oid) => {

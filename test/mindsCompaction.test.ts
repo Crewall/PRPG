@@ -44,7 +44,7 @@ describe('thread compaction', () => {
     h.script.narrator.push(round('She quotes a price.', { briefs: { '#marta': 'He listens.', '#tom': 'Marta quotes a price.' }, tags: ['ledger'] }));
     await h.play('"A room, please."');
     h.script.narrator.push(round('She hands you a key.', { briefs: { '#marta': 'He takes the key.', '#tom': 'A key changes hands.' } }));
-    const c = await h.play('"I will take it."');
+    const c = await h.play('"I will take it."', { force: [h.idOf('Marta'), h.idOf('Tom')] });
     return c;
   };
 

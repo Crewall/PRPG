@@ -8,7 +8,8 @@ import { applyChanges, applyThoughtOps, createCharacter, editThought, mindsView,
 import { HOPES, HORIZONS, THOUGHT_KINDS, fades } from '../minds/thoughts.ts';
 import type { MindsDeps } from '../minds/service.ts';
 import { wordCount } from '../minds/text.ts';
-import { AWARENESS, awarenessNote } from '../minds/presence.ts';
+import { AWARENESS, PLACES, awarenessNote, leftNote } from '../minds/presence.ts';
+import type { Place } from '../minds/presence.ts';
 import { setTie } from '../minds/ties.ts';
 import { buildCharacterCall, buildNarratorCall, characterVariableLines, hereFromScene, narratorVariableLines, queueForCharacter, queueForNarrator, tellOfHandEdit, NARRATOR_OWNER } from '../minds/builders.ts';
 import type { ThreadDeps } from '../minds/builders.ts';
@@ -176,6 +177,9 @@ export async function registerMindsRoutes(server: FastifyInstance, app: App): Pr
     tierId: z.string().nullable().optional(),
     /** In the current scene or not (docs/10 §5.1f). */
     here: z.boolean().optional(),
+    /** here | nearby | away, and where in a few words (docs/10 §5.1g). */
+    place: z.enum(PLACES).optional(),
+    whereabouts: z.string().max(80).optional(),
     /** awake | asleep | unconscious (docs/10 §5.1f). */
     awareness: z.enum(AWARENESS).optional(),
   });
@@ -202,7 +206,7 @@ export async function registerMindsRoutes(server: FastifyInstance, app: App): Pr
       reply.code(400);
       return { error: tooLong };
     }
-    const { playerKnowsName, ties, concept, nature, here, ...fields } = body.data;
+    const { playerKnowsName, ties, concept, nature, here, place: _place, whereabouts: _where, ...fields } = body.data;
     if (app.memory.findByName(id, body.data.name.trim())) {
       reply.code(409);
       return { error: `there is already someone called ${body.data.name.trim()} in this story` };
@@ -216,7 +220,7 @@ export async function registerMindsRoutes(server: FastifyInstance, app: App): Pr
     if (!fields.isPlayer && app.stories.getStory(id)?.settings.engine === 'minds') {
       const story = app.stories.getStory(id)!;
       const scene = story.currentSceneId ? app.stories.getScene(story.currentSceneId) : undefined;
-      if (here && scene) setHere(id, oid, true, 'added');
+      if (here && scene) setPlace(id, oid, 'here', '', 'added');
       // Their mind, written like for anyone the narrator brings in; what the player wrote is never overwritten.
       app.jobs.enqueue('minds_seed', { storyId: id, payload: { objectId: oid } });
     }
@@ -241,12 +245,13 @@ export async function registerMindsRoutes(server: FastifyInstance, app: App): Pr
       reply.code(400);
       return { error: tooLong };
     }
-    const { state, name, playerKnowsName, ties, here, awareness, ...patch } = body.data;
-    if ((here === false || awareness) && app.sheets.get(oid)!.isPlayer) {
+    const { state, name, playerKnowsName, ties, here, place: placeIn, whereabouts, awareness, ...patch } = body.data;
+    const place = placeIn ?? (here === undefined ? undefined : here ? 'here' : 'away');
+    if (((place && place !== 'here') || awareness) && app.sheets.get(oid)!.isPlayer) {
       reply.code(400);
       return { error: 'your character is always here and awake' };
     }
-    if (here !== undefined) setHere(id, oid, here);
+    if (place) setPlace(id, oid, place, whereabouts?.trim() ?? '');
     if (awareness) setAwareness(id, oid, awareness);
     if (name) app.memory.updateObject(oid, { name });
     if (ties) setTies(id, oid, ties);
@@ -272,12 +277,16 @@ export async function registerMindsRoutes(server: FastifyInstance, app: App): Pr
     return { scene, loc: scene?.locationObjectId ? app.memory.getObject(scene.locationObjectId)?.name : undefined };
   };
   /** Into or out of the current scene, telling the character and the narrator. */
-  function setHere(storyId: string, oid: string, here: boolean, why: 'added' | 'moved' = 'moved'): void {
+  function setPlace(storyId: string, oid: string, place: Place, where = '', why: 'added' | 'moved' = 'moved'): void {
     const { scene, loc } = placeName(storyId);
-    if (!scene || scene.activeNpcIds.includes(oid) === here) return;
+    if (!scene) return;
+    const before = app.sheets.get(oid)!;
+    const was: Place = scene.activeNpcIds.includes(oid) ? 'here' : before.nearby ? 'nearby' : 'away';
+    if (was === place && (place === 'here' || !where || where === before.whereabouts)) return;
+    app.sheets.upsert(storyId, oid, { nearby: place === 'nearby', whereabouts: place === 'here' ? '' : where });
     const obj = app.memory.getObject(oid)!;
     const sheet = app.sheets.get(oid)!;
-    if (here) {
+    if (place === 'here') {
       app.stories.addActiveNpc(scene.id, oid);
       queueForCharacter(threadDeps, storyId, oid, `You have just arrived${loc ? ` at ${loc}` : ''}.`, null);
       const who = `#${obj.handle} ${obj.name}${sheet.pronouns ? ` (${sheet.pronouns})` : ''}${sheet.appearance ? ` — ${sheet.appearance}` : ''}`;
@@ -291,8 +300,9 @@ export async function registerMindsRoutes(server: FastifyInstance, app: App): Pr
       );
     } else {
       app.stories.removeActiveNpc(scene.id, oid);
-      queueForCharacter(threadDeps, storyId, oid, `You are no longer ${loc ? `at ${loc}` : 'here'}: you have gone elsewhere.`, null);
-      queueForNarrator(threadDeps, storyId, `Note: #${obj.handle} is no longer here (the player moved them out of the scene). Don't bring them back unless the story does.`, null);
+      queueForCharacter(threadDeps, storyId, oid, leftNote(place, where), null);
+      const at = where ? ` (${where})` : '';
+      queueForNarrator(threadDeps, storyId, `Note: #${obj.handle} is no longer here: ${place === 'nearby' ? `nearby now${at}, not in the room` : `elsewhere now${at}`} (set by the player). Don't bring them back unless the story does.`, null);
     }
   }
   /** Asleep, unconscious or awake, telling the character and the narrator. */

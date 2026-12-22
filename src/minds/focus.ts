@@ -40,6 +40,9 @@ export interface FocusInput {
 /** Made to act by the player, or spotlighted by the narrator. ("spoken to" alone may mean everyone: see direction.) */
 const LEAD_REASONS = new Set(['forced', 'spotlight']);
 
+/** A reason of their own to act, without being at the centre. */
+const PART_REASONS = new Set(['mentioned by the player', 'first appearance', 'spoken to last round', 'talking with the player', 'a goal of theirs is touched', 'a quiet moment']);
+
 /** A called character's focus this round. */
 export function focusFor(oid: string, input: FocusInput): Focus {
   if (input.floor.has(oid) || input.partner === oid) return 'sole';
@@ -51,7 +54,7 @@ export function focusFor(oid: string, input: FocusInput): Focus {
     return rivals.length ? 'lead' : 'sole';
   }
   if (addressed || LEAD_REASONS.has(reason)) return 'lead';
-  if (input.direction.all || reason === 'mentioned by the player' || reason === 'first appearance') return 'part';
+  if (input.direction.all || PART_REASONS.has(reason)) return 'part';
   return 'background';
 }
 
@@ -64,11 +67,19 @@ export function focusLine(focus: Focus, limits: { say: number; intent: number })
     case 'lead':
       return `You are at the centre of this moment: answer as fully as you naturally would, ${howMuch}.`;
     case 'part':
-      return `You are part of this moment, not its centre: a sentence or two at most (${howMuch}).`;
+      return `You are part of this moment, not its centre: a sentence or two at most (${howMuch}), or "pass" if you have nothing to add.`;
     case 'background':
-      return `You are in the background this moment: a few words, a look, or nothing (${howMuch}).`;
+      return `You are in the background this moment: "pass" unless it really touches you; then a few words or a look (${howMuch}).`;
   }
 }
+
+/** How much room the storyteller is advised to give a character of this focus (docs/10 §5.2). */
+export const WEIGHT: Record<Focus, string> = {
+  sole: 'the centre of this moment',
+  lead: 'close to the centre',
+  part: 'supporting: a line or a gesture in passing',
+  background: 'a brief touch, or nothing',
+};
 
 /** Cut at the last sentence end within `max` words, else at `max` words. */
 export function clampSentences(text: string, max: number): string {

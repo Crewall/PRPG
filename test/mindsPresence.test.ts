@@ -43,8 +43,7 @@ describe('awareness: asleep or unconscious characters perceive nothing', () => {
     expect(pending(marta())).toHaveLength(before); // nothing reached her
     // The narrator sees she is asleep, and is told the brief was dropped.
     const nar = h.requests('narrator').at(-1)!.messages.at(-1)!.content;
-    expect(nar).toContain('  Asleep: perceives nothing and can\'t act.');
-    expect(nar).toContain('#marta (Marta');
+    expect(nar).toMatch(/- #marta \(Marta[^\n]* Asleep: perceives nothing, does nothing\./);
     expect(h.app.threads.pending(h.narratorSession()).at(-1)!.content).toContain('Note: #marta is not awake, so your brief was dropped');
     // Tom sees her asleep in his Here: line.
     expect(h.requests('character:Tom').at(-1)!.messages.at(-1)!.content).toMatch(/#marta Marta \(asleep\)/);
@@ -96,7 +95,7 @@ describe('here and awareness by hand', () => {
     await start();
     expect((await patch(marta(), { here: false })).statusCode).toBe(200);
     expect(scene().activeNpcIds).not.toContain(marta());
-    expect(pending(marta()).at(-1)).toBe('You are no longer at broken wheel: you have gone elsewhere.');
+    expect(pending(marta()).at(-1)).toBe('You are no longer with the others.');
     expect(h.app.threads.pending(h.narratorSession()).at(-1)!.content).toContain('#marta is no longer here');
 
     expect((await patch(marta(), { here: true })).statusCode).toBe(200);
