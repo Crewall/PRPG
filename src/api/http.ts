@@ -164,7 +164,12 @@ export async function registerHttpRoutes(server: FastifyInstance, app: App): Pro
     const redoable = app.snapshots.turnIds(id);
     return stories
       .listTurns(id, { fromIndex: q.from ? Number(q.from) : 0, limit: q.limit ? Number(q.limit) : 200 })
-      .map((t) => ({ ...t, redoable: redoable.has(t.id) }));
+      // The round's record has its own endpoint (/history): the transcript doesn't need it.
+      .map(({ meta: { record: _record, ...meta }, ...t }, i, all) => {
+        // Branchable: the state right after it is saved (by the next turn), or it is the last one.
+        const next = all[i + 1];
+        return { ...t, meta, redoable: redoable.has(t.id), branchable: t.status === 'complete' && (next ? redoable.has(next.id) : true) };
+      });
   });
 
   // Debug: thread log for a story (the "hidden threads visible" requirement).
@@ -235,6 +240,14 @@ export async function registerHttpRoutes(server: FastifyInstance, app: App): Pro
       return { error: 'nothing to revert' };
     }
     return { ok: true, ...done };
+  });
+
+  // Branch (docs/10 §10e): a separate copy of the story up to and including this round.
+  server.post('/api/stories/:id/turns/:turnId/branch', async (req, reply) => {
+    const { id, turnId } = req.params as { id: string; turnId: string };
+    const r = pipeline.branch(id, turnId);
+    if ('error' in r) reply.code(r.status);
+    return 'error' in r ? { error: r.error } : r;
   });
 
   // Edit any past message: rewrite a turn's player input and/or narration text

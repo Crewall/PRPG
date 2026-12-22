@@ -119,7 +119,7 @@ export async function runDialogueExchange(deps: RoundDeps, story: Story, turn: T
   opts.setStage?.('saving the exchange');
   deps.db.transaction(() => {
     commitCall(deps, call, raw, turn.id);
-    const ops = applyThoughtOps(deps, storyId, partner, { remember: reply.remember, revise: reply.revise, forget: reply.forget, outcomes: reply.outcomes }, 'self', turn.id);
+    const ops = applyThoughtOps(deps, storyId, partner, { remember: reply.remember, revise: reply.revise, forget: reply.forget, outcomes: reply.outcomes, review: reply.review }, 'self', turn.id);
     const after = [
       ops.outcomes.length ? `How your expectations turned out:\n${ops.outcomes.map((x) => `- ${x}`).join('\n')}` : '',
       ops.notes.length ? `About your memory: ${ops.notes.join(' ')}` : '',

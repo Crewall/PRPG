@@ -30,12 +30,15 @@ export interface Script {
   director: Reply[];
   /** The block reviser after an edited reply (docs/10 §10a). */
   reviser?: Reply[];
+  /** The record check (docs/10 §5.3); unscripted: it finds nothing. */
+  record?: Reply[];
 }
 export const emptyScript = (): Script => ({ narrator: [], characters: {}, distributor: [], seeder: [], compactor: [], director: [], reviser: [] });
 
 export function agentOf(req: ChatRequest): string {
   if (req.system.includes('You are the **Narrator**')) return 'narrator';
   if (req.system.includes('forgot (or broke)')) return 'distributor';
+  if (req.system.includes('left gaps in the record')) return 'record';
   if (req.system.includes('edited the prose')) return 'reviser';
   if (req.system.includes('character designer') || req.system.includes('as their **nature**')) return 'seeder';
   if (req.system.includes('You fold the oldest part')) return 'compactor';
@@ -57,6 +60,7 @@ export function dispatchDriver(script: Script, seen: { agent: string; req: ChatR
         : agent === 'compactor' ? script.compactor
         : agent === 'director' ? script.director
         : agent === 'reviser' ? (script.reviser ??= [])
+        : agent === 'record' ? (script.record?.length ? script.record : ['{}'])
         : script.characters[agent.slice('character:'.length)] ?? [];
       const next = queue.shift();
       if (next === undefined) throw new Error(`no scripted reply for ${agent}`);

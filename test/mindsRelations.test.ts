@@ -35,7 +35,7 @@ describe('relation variables', () => {
 
     quiet();
     h.script.narrator.push(round('Marta eyes you.', { briefs: {}, vars: [{ who: '#marta', to: '#kael', key: 'trust', delta: -2, why: 'he lied' }, { who: '#tom', key: 'trust', set: 1 }] }));
-    const c = await h.play('"I am a merchant."');
+    const c = await h.play('"I am a merchant."', { force: [marta(), tom()] });
     expect(h.app.variables.getValue(h.storyId, 'trust', `${marta()}>${kael()}`)).toBe(3);
     expect(h.app.variables.getValue(h.storyId, 'trust', `${kael()}>${marta()}`)).toBeUndefined(); // one-way
     expect((c.final?.meta.blockProblems as string[]).join(' ')).toContain(`'trust' needs "to"`);

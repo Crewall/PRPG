@@ -278,20 +278,22 @@ describe('Minds data layer through the app (stores, service, rewind)', () => {
         { text: 'Tom is watching me.', tags: ['#tom'], pin: false },
         { text: 'I must keep the ledger hidden.', tags: [], pin: false },
         { text: 'A fourth thought.', tags: ['x'], pin: false },
+        { text: 'A fifth.', tags: ['x'], pin: false },
+        { text: 'A sixth.', tags: ['x'], pin: false },
       ],
     }, 'self', null);
-    expect(r.added.map((t) => t.seq)).toEqual([1, 2, 3]);
+    expect(r.added.map((t) => t.seq)).toEqual([1, 2, 3, 4, 5]);
     expect(r.added[1].tags).toEqual(['tom']); // no #tom on the roster
     expect(r.added[2].pinned).toBe(true);
-    expect(r.notes.join(' ')).toMatch(/Only 3 new thoughts/);
+    expect(r.notes.join(' ')).toMatch(/Only 5 new thoughts/);
 
     const hers = applyThoughtOps(deps, story.id, pc.objectId, { forget: ['t1'] }, 'self', null);
     expect(hers.revoked).toHaveLength(0); // the PC has no t1; Marta's t1 is untouched
     expect(app.thoughts.bySeq(story.id, marta.objectId, 1)?.status).toBe('active');
     applyThoughtOps(deps, story.id, marta.objectId, { forget: ['t1'] }, 'self', null);
-    expect(app.thoughts.list(story.id, marta.objectId).map((t) => t.seq)).toEqual([2, 3]);
-    expect(app.thoughts.list(story.id, marta.objectId, { includeRevoked: true })).toHaveLength(3);
-    expect(app.thoughts.vocabulary(story.id, marta.objectId)).toEqual([{ tag: 'tom', count: 1 }]);
+    expect(app.thoughts.list(story.id, marta.objectId).map((t) => t.seq)).toEqual([2, 3, 4, 5]);
+    expect(app.thoughts.list(story.id, marta.objectId, { includeRevoked: true })).toHaveLength(5);
+    expect(app.thoughts.vocabulary(story.id, marta.objectId)).toEqual([{ tag: 'x', count: 2 }, { tag: 'tom', count: 1 }]);
   });
 
   it('caps active thoughts per owner', () => {

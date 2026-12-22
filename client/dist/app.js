@@ -68,7 +68,7 @@ async function renderHome() {
     ? stories.map((s) =>
         h('div', { class: 'card story-card', onclick: () => (location.hash = `/play/${s.id}`) },
           h('div', { class: 'meta' }, h('div', { class: 'title' }, s.title, s.settings?.engine && s.settings.engine !== 'minds' ? h('span', { class: 'badge legacy', title: 'Runs on a retired engine: it keeps working, new stories use Minds' }, s.settings.engine === 'npc_stories' ? 'legacy · NPC story mode' : 'legacy · classic') : null), h('div', { class: 'sub' }, `updated ${new Date(s.updatedAt).toLocaleString()}`)),
-          h('button', { class: 'link', onclick: async (ev) => { ev.stopPropagation(); if (confirm('Delete this story?')) { await api.del(`/api/stories/${s.id}?hard=true`); route(); } } }, 'delete'),
+          h('button', { class: 'link', onclick: async (ev) => { ev.stopPropagation(); if (confirm('Delete this story?')) { await api.del(`/api/stories/${s.id}?hard=true`); try { localStorage.removeItem(`prpg.draft.${s.id}`); } catch {} route(); } } }, 'delete'),
         ),
       )
     : [h('div', { class: 'empty' }, 'No stories yet. Create one below to begin.')];
@@ -141,6 +141,12 @@ async function renderPlay(storyId) {
   const sceneLabel = h('span', { class: 'badge' }, story.scene?.title || 'Scene');
   const input = h('textarea', { rows: '1', placeholder: 'What do you do?  (Ctrl+Enter to send · /look <name>, /scene, /retry)' });
   const sendBtn = h('button', { class: 'primary' }, 'Send');
+  // The unsent text is kept per story in this browser, so leaving the story (or a reload, or Android dropping the
+  // tab) doesn't lose it. It is written on every change and cleared only once the message is on its way.
+  const DRAFT_KEY = `prpg.draft.${storyId}`;
+  const saveDraft = () => { try { input.value ? localStorage.setItem(DRAFT_KEY, input.value) : localStorage.removeItem(DRAFT_KEY); } catch {} };
+  const clearInput = () => { input.value = ''; input.style.height = 'auto'; saveDraft(); };
+  try { input.value = localStorage.getItem(DRAFT_KEY) || ''; } catch {}
   const cancelBtn = h('button', { class: 'ghost', disabled: true }, 'Stop');
   const rewindBtn = h('button', { class: 'ghost', title: 'Delete the last response and edit your message (restores summaries & memory to before it)' }, 'Edit');
 
@@ -196,6 +202,7 @@ async function renderPlay(storyId) {
       else forced.add(id);
       refreshSceneHeader(); if (activeTab === 'cast') renderDrawer();
     },
+    branch: (turnId) => branchFrom(turnId),
     refresh: () => { refreshSceneHeader(); if (activeTab === 'cast' || activeTab === 'pov') renderDrawer(); },
   };
   // How the box will be read (Minds): said / tried / note — and the syntax when it is empty. Hidden until the
@@ -223,7 +230,7 @@ async function renderPlay(storyId) {
     if (busy) return;
     const text = input.value.trim();
     setDialogue(null);
-    if (submitText(text, false)) { input.value = ''; input.style.height = 'auto'; }
+    if (submitText(text, false)) clearInput();
   });
   const drawer = h('div', { class: 'drawer' });
 
@@ -918,9 +925,26 @@ async function renderPlay(storyId) {
         disabled: redoable ? null : true,
         onclick: () => regenerate(turnId),
       }, '↻'));
+      // Branch: a separate copy of the story up to this reply (docs/10 §10e).
+      if (story.settings?.engine === 'minds') {
+        tools.append(h('button', {
+          class: 'link branch-tool',
+          title: opts.branchable !== false ? 'Branch from here: a separate copy of the story up to this reply' : 'This round is from before every round was saved: it can\'t be branched',
+          disabled: opts.branchable !== false ? null : true,
+          onclick: () => branchFrom(turnId),
+        }, '🌿'));
+      }
     }
     b.append(textEl, tools);
     return b;
+  }
+  async function branchFrom(turnId) {
+    if (busy) { addStatus('(the storyteller is still working — wait or press Stop)'); return; }
+    if (!confirm('Branch from here?\n\nA separate copy of the story up to this reply is made and opened. This story stays exactly as it is.')) return;
+    try {
+      const r = await api.post(`/api/stories/${storyId}/turns/${turnId}/branch`);
+      location.hash = `/play/${r.id}`;
+    } catch (e) { alert('could not branch: ' + e.message); }
   }
   function editMessage(bubble, textEl, turnId, field, cls) {
     const ta = h('textarea', { rows: '4' }); ta.value = textEl.textContent;
@@ -1090,13 +1114,13 @@ async function renderPlay(storyId) {
     if (first < 0) return;
     const later = new Set(all.slice(first).map((el) => el.dataset?.turn).filter((id) => id && id !== turnId));
     if (ask && !confirm(later.size
-      ? `Write this reply again?\n\nThe ${later.size} later turn${later.size > 1 ? 's' : ''} after it ${later.size > 1 ? 'are' : 'is'} removed too, and the story continues from the new reply. Nothing replaced is kept.`
+      ? `Write this reply again?\n\nThe ${later.size} later turn${later.size > 1 ? 's' : ''} after it ${later.size > 1 ? 'are' : 'is'} removed too, and the story continues from the new reply. Nothing replaced is kept: to keep it, 🌿 branch first.`
       : 'Write this reply again?\n\nThe current reply is replaced by a new one (it is not kept).')) return;
     const text = transcript.querySelector(`.bubble.player[data-turn="${turnId}"] .msg-text`)?.textContent
       ?? transcript.querySelector(`.bubble.player[data-turn="${turnId}"]`)?.firstChild?.textContent ?? '';
     for (const el of all.slice(first)) el.remove();
     clearStage();
-    if (text && input.value.trim() === text.trim()) { input.value = ''; input.style.height = 'auto'; updateInputPreview(); }
+    if (text && input.value.trim() === text.trim()) { clearInput(); updateInputPreview(); }
     currentTurnId = null;
     pendingPlayerBubble = text ? addBubble('player', text) : null;
     pendingPlayerText = text;
@@ -1125,7 +1149,7 @@ async function renderPlay(storyId) {
     // Redraws can overlap (an action's own and the server event's): only the latest one renders.
     const gen = ++redrawGen;
     try {
-      const turns = await api.get(`/api/stories/${storyId}/turns`);
+      const turns = await api.get(`/api/stories/${storyId}/turns?limit=5000`);
       if (gen !== redrawGen) return;
       transcript.replaceChildren();
       pendingPlayerBubble = null;
@@ -1137,7 +1161,7 @@ async function renderPlay(storyId) {
           if (failed) b.classList.add('failed');
           transcript.append(b);
         }
-        if (t.narration && !failed) { transcript.append(messageBubble('narration', t.narration, t.id, 'narration', { redoable: t.redoable || t.id === turns.at(-1)?.id })); }
+        if (t.narration && !failed) { transcript.append(messageBubble('narration', t.narration, t.id, 'narration', { redoable: t.redoable || t.id === turns.at(-1)?.id, branchable: t.branchable })); }
       }
       const tail = turns.at(-1);
       lastTurn = tail ? { id: tail.id, status: tail.status, playerInput: tail.playerInput } : null;
@@ -1740,10 +1764,10 @@ async function renderPlay(storyId) {
   const submit = async () => {
     const text = input.value.trim();
     if (text.startsWith('/')) {
-      if (await handleSlash(text)) { input.value = ''; input.style.height = 'auto'; return; }
+      if (await handleSlash(text)) { clearInput(); return; }
     }
     // Clear the box only once the message is actually on its way.
-    if (submitText(text, false)) { input.value = ''; input.style.height = 'auto'; updateInputPreview(); }
+    if (submitText(text, false)) { clearInput(); updateInputPreview(); }
   };
   sendBtn.addEventListener('click', submit);
   cancelBtn.addEventListener('click', () => { if (wsOpen()) ws.send(JSON.stringify({ t: 'turn.cancel', storyId })); });
@@ -1751,7 +1775,9 @@ async function renderPlay(storyId) {
   // accidental Enter must never fire a half-written message). Sending is the
   // Send button or Ctrl/Cmd+Enter.
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); } });
-  input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 160) + 'px'; updateInputPreview(); });
+  input.addEventListener('input', () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 160) + 'px'; updateInputPreview(); saveDraft(); });
+  // A restored draft: size the box to it once it is on the page.
+  if (input.value) requestAnimationFrame(() => input.dispatchEvent(new Event('input')));
 
   connectWs();
   renderDrawer();

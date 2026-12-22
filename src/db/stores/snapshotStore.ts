@@ -1,3 +1,4 @@
+import { gunzipSync, gzipSync } from 'node:zlib';
 import type { Db, Row } from '../db.ts';
 
 // Pre-turn state backups (feature 1a). At the start of every turn the pipeline
@@ -11,7 +12,7 @@ import type { Db, Row } from '../db.ts';
 // watermark is enough, since rewinding only ever deletes messages appended
 // after the capture.
 
-interface SnapshotPayload {
+export interface SnapshotPayload {
   capturedAt: number;
   currentSceneId: string | null;
   clockMin?: number; // hidden in-game clock (absent on pre-clock snapshots)
@@ -37,7 +38,17 @@ interface SnapshotPayload {
   messageFlags?: { id: string; kind: string; compacted: number }[];
 }
 
-const KEEP_PER_STORY = 16; // how many turns back a story can be rewound or regenerated
+/**
+ * How many turns back a legacy story can be rewound or regenerated. A Minds story keeps every round's (docs/10 §10d),
+ * so any of them can be returned to or branched from; they are compressed.
+ */
+const KEEP_LEGACY = 16;
+
+const PACKED = 'gz:';
+export const packSnapshot = (p: SnapshotPayload): string => PACKED + gzipSync(JSON.stringify(p)).toString('base64');
+/** Older snapshots are plain JSON. */
+export const unpackSnapshot = (text: string): SnapshotPayload =>
+  JSON.parse(text.startsWith(PACKED) ? gunzipSync(Buffer.from(text.slice(PACKED.length), 'base64')).toString('utf8') : text) as SnapshotPayload;
 
 export function createSnapshotStore(db: Db) {
   /** UPDATE by id with the given columns; INSERT if the row does not exist. */
@@ -160,9 +171,9 @@ export function createSnapshotStore(db: Db) {
       db.prepare(`DELETE FROM character_sheets WHERE story_id = ?`).run(storyId);
       for (const s of p.sheets) {
         db.prepare(
-          `INSERT OR REPLACE INTO character_sheets (object_id, story_id, is_player, description, appearance, pronouns, known_as, concept, nature, state, awareness, tier_id, seeded, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(s.object_id, s.story_id, s.is_player, s.description, s.appearance, s.pronouns ?? '', s.known_as ?? '', s.concept ?? '', s.nature ?? '', s.state, s.awareness ?? 'awake', s.tier_id ?? null, s.seeded, s.created_at, s.updated_at);
+          `INSERT OR REPLACE INTO character_sheets (object_id, story_id, is_player, description, appearance, pronouns, known_as, concept, nature, state, awareness, nearby, whereabouts, tier_id, seeded, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(s.object_id, s.story_id, s.is_player, s.description, s.appearance, s.pronouns ?? '', s.known_as ?? '', s.concept ?? '', s.nature ?? '', s.state, s.awareness ?? 'awake', s.nearby ?? 0, s.whereabouts ?? '', s.tier_id ?? null, s.seeded, s.created_at, s.updated_at);
       }
     }
     if (p.variableValues) {
@@ -242,12 +253,25 @@ export function createSnapshotStore(db: Db) {
         const payload = collect(storyId);
         db.prepare(
           `INSERT OR REPLACE INTO turn_snapshots (turn_id, story_id, turn_index, payload_json, created_at) VALUES (?, ?, ?, ?, ?)`,
-        ).run(turnId, storyId, turnIndex, JSON.stringify(payload), Date.now());
+        ).run(turnId, storyId, turnIndex, packSnapshot(payload), Date.now());
+        const settings = db.prepare(`SELECT settings_json FROM stories WHERE id = ?`).get<Row>(storyId);
+        if ((JSON.parse((settings?.settings_json as string) ?? '{}') as { engine?: string }).engine === 'minds') return;
         db.prepare(
           `DELETE FROM turn_snapshots WHERE story_id = ? AND turn_id NOT IN
              (SELECT turn_id FROM turn_snapshots WHERE story_id = ? ORDER BY turn_index DESC LIMIT ?)`,
-        ).run(storyId, storyId, KEEP_PER_STORY);
+        ).run(storyId, storyId, KEEP_LEGACY);
       });
+    },
+
+    /**
+     * The story's state right after the turn at `turnIndex`: what the next turn's snapshot saved, or for the last
+     * turn what stands now. Undefined when that snapshot is gone.
+     */
+    stateAfter(storyId: string, turnIndex: number): SnapshotPayload | undefined {
+      const next = db.prepare(`SELECT id FROM turns WHERE story_id = ? AND idx > ? ORDER BY idx LIMIT 1`).get<Row>(storyId, turnIndex);
+      if (!next) return collect(storyId);
+      const snap = db.prepare(`SELECT payload_json FROM turn_snapshots WHERE turn_id = ?`).get<Row>(next.id);
+      return snap ? unpackSnapshot(snap.payload_json as string) : undefined;
     },
 
     /** Forget a turn's snapshot (its turn was deleted another way). */
@@ -272,7 +296,7 @@ export function createSnapshotStore(db: Db) {
     restore(storyId: string, turnId: string): boolean {
       const snap = db.prepare(`SELECT * FROM turn_snapshots WHERE turn_id = ? AND story_id = ?`).get<Row>(turnId, storyId);
       if (!snap) return false;
-      const p = JSON.parse(snap.payload_json as string) as SnapshotPayload;
+      const p = unpackSnapshot(snap.payload_json as string);
 
       db.transaction(() => {
         // 1. The rewound turn itself.
@@ -299,7 +323,7 @@ export function createSnapshotStore(db: Db) {
     saveUndo(storyId: string, slot: { action: string; label: string; fromIndex: number }): void {
       db.transaction(() => {
         const snap = db.prepare(`SELECT payload_json FROM turn_snapshots WHERE story_id = ? AND turn_index = ?`).get<Row>(storyId, slot.fromIndex);
-        const base = snap ? (JSON.parse(snap.payload_json as string) as SnapshotPayload) : undefined;
+        const base = snap ? unpackSnapshot(snap.payload_json as string) : undefined;
         const turns = db.prepare(`SELECT * FROM turns WHERE story_id = ? AND idx >= ? ORDER BY idx`).all<Row>(storyId, slot.fromIndex);
         const turnIds = turns.map((t) => t.id as string);
         // Where the touched turns' transcript begins: the snapshot's watermark, else their first message.

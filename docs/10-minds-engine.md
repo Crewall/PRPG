@@ -1,6 +1,6 @@
 # 10 — Minds engine: one narrator, character minds, per-character briefs
 
-**Status: M1–M8 are built: the Minds engine is the engine for new stories (dialogue mode, thread compaction, the public profile, names that are learned, the narrator's hand-over and ties, relation variables, thoughts with kinds and importance that fade, places and things reused by #handle (§5.1d), event order (§6), focus tiers (§5.1e), who is here and who can perceive (§5.1f), Revert and edits that reach the minds (§10a), review each reply before it is applied (§10c), the director that works out who is spoken to, the full UI); the classic engine and NPC story mode are retired (they run existing stories only) and get deleted in M9, when the owner says so.** Companion docs:
+**Status: M1–M8 are built: the Minds engine is the engine for new stories (dialogue mode, thread compaction, the public profile, names that are learned, the narrator's hand-over and ties, relation variables, thoughts with kinds and importance that fade, places and things reused by #handle (§5.1d), event order (§6), focus tiers (§5.1e), who is here and who can perceive (§5.1f), the roll call every round with here / nearby / away (§5.1g), reasons to act and passing (§5.1h), one scene shaped from what everyone brings (§5.2b), the record check (§5.3), the record of every round (§10d), branching (§10e), Revert and edits that reach the minds (§10a), review each reply before it is applied (§10c), the director that works out who is spoken to, the full UI); the classic engine and NPC story mode are retired (they run existing stories only) and get deleted in M9, when the owner says so.** Companion docs:
 [11 — character sheets](11-character-sheets.md) (description, state, variables, thoughts) and
 [12 — models and providers](12-models-and-providers.md) (tiers, DeepSeek, caching).
 
@@ -154,8 +154,11 @@ Reuses `shouldInvokeNpc`. A present character is called when any of these holds:
 - it has no reply yet in its thread (just created or just entered);
 - the player's speech or `do` mentions it;
 - its pending brief is non-empty and the narrator listed it in `spotlight` (§9.3);
-- it acted last round;
+- it has a reason of its own (§5.1h);
 - the user forces it (UI: tap the character chip).
+
+Having acted last round is no reason (it used to be; settled after a play test). A character called may still
+**pass** (§5.1h).
 
 Present but not called: no call, but its pending brief stays pending, so the next time it is called it reads
 everything it witnessed, in order. Cap: `maxCharactersPerRound` (default 4; spotlighted characters first).
@@ -165,11 +168,9 @@ round: the order breaks ties for who is called under the cap, and it is the orde
 the order the lines heard are delivered. The same order every round made the narrator go round the same circle. A
 replayed round (§10a) keeps its first order; tests pass a fixed random source.
 
-A shuffled list alone was not enough (second play test): the narrator kept the order of its own earlier prose. So
-when two or more characters act, the round message says it outright: `Order this round: #b → #a → #c. Tell what
-they say and do in this order; a quick reaction may still cut in.` Whoever the player spoke to comes first (they
-answer); the rest follow the round's random order. The narrator prompt has a matching rule ("Vary who goes
-first").
+Whoever the player spoke to is read first, the rest in the round's random order. (An "Order this round: … tell them
+in this order" line used to follow. It made the prose go round the room one character after another, so it is gone:
+the storyteller decides the order, §5.2b.)
 
 ### 5.1b Who is being spoken to (the director)
 
@@ -191,8 +192,8 @@ direction** of the player's words:
 
 **What the direction changes:**
 - **The gate:** when the words are for particular people, those are called, plus anyone the director says would
-  react, the narrator's spotlight and forced characters; nobody else (no "first appearance" or "acted last
-  round" calls). `all` calls everyone (capped).
+  react, the narrator's spotlight and forced characters; nobody else (no "first appearance" calls, no reasons of
+  their own). `all` calls everyone (capped).
 - **What everyone hears:** the player's line carries its direction, `#tall-stranger: "What's your name?" (to
   #elf-girl-in-green)`, live and in the *Heard* lists; the narrator reads "says … to #…".
 - **The character prompt:** words said to someone else aren't yours to answer: react, or cut in only when you
@@ -235,8 +236,8 @@ what the round already knows:
 |---|---|---|---|
 | **sole** | the dialogue partner; the only one the player addresses (no one else called by the player or the narrator); or given the floor (⚡⚡) | ~240 words | ~50 words |
 | **lead** | spoken to by the player (with others), made to act (⚡), or spotlighted by the narrator | ~120 | ~25 |
-| **part** | the player spoke to everyone, mentioned them, or they just entered | ~40 | ~15 |
-| **background** | only reacting, or still going from last round | ~15 | ~10 |
+| **part** | the player spoke to everyone, mentioned them, they just entered, or they have a reason of their own (§5.1h) | ~40 | ~15 |
+| **background** | only reacting | ~15 | ~10 |
 
 - The round message ends with one line saying the focus and how much to say ("You have the floor: say and do as
   much as {{name}} naturally would, up to about …"). The numbers are ceilings, not targets: a taciturn character
@@ -289,6 +290,45 @@ be called, whatever their condition; presence only changed when the narrator rem
   someone leaves, put them in cast.exit." The fallback block (distributor) and the block revised after an edited
   reply (reviser) carry `awareness` too.
 
+### 5.1g The roll call: here, nearby, away (settled with the owner)
+
+The play test: the player climbed to the attic, both characters said they were leaving, and four rounds later both
+were still "here" and still called. Presence, sleep and condition only moved when the narrator remembered a field,
+often rounds late.
+
+- **Everyone has a place:** `here` (in the scene with the player; still the scene's own list), `nearby` (out of the
+  room, but within earshot or a step away) or `away`, with `where` in a few words. Stored on the sheet (`nearby`,
+  `whereabouts`; migration `021-minds-whereabouts.sql`).
+- **Every round the narrator calls the roll** for everyone here or nearby: `"roll": { "#marta": { "place": "away",
+  "where": "in her room", "awareness": "asleep", "state": "same", "hears": false } }`. It counts at once, in the same
+  commit, after a scene break or a new location: when the player goes elsewhere, only those said to come along are
+  "here". `state: "same"` leaves the state alone (a character's own words about itself stand). `cast.exit`,
+  `awareness` and `state` are still read; the roll wins.
+- **A character can say so itself:** `"leave": "to the stables"`, `"sleep": true` in its reply. The narrator sees it;
+  if its roll call says otherwise it is asked about it next round, and if nothing was recorded at all, what the
+  character set out to do stands.
+- **Nearby:** called only when made to act, spotlighted or called out to by name; gets what was said only when the
+  narrator marks `"hears": true`, and a brief only when given one. Its own message says it is not in the room. The
+  narrator's message lists who is nearby and where, and who is elsewhere.
+- **Everyone is told** when their place changed ("You are no longer with the others (in the stables)."; "You have
+  come in: you are with the others now").
+- **By hand:** the card has Here / Nearby / Away. Nearby and whereabouts show in advanced mode only: the player may
+  not know who is behind the door.
+
+### 5.1h A reason to act, and passing (settled with the owner)
+
+The play test: characters almost never didn't act, and each got its own paragraph even from another room.
+
+- **Reasons of their own** (besides being spoken to, mentioned, spotlighted, new, or forced): another character spoke
+  to them last round; they are in a conversation with the player (they spoke to the player last round); the
+  player's words or actions touch a topic of their agenda or of a thought of importance 8+ (by tag; the player's own
+  #handle doesn't count).
+- **Nobody has one:** one of those present gets the moment ("a quiet moment", random order), so someone can take the
+  initiative in a scene the player only watches.
+- **`"pass": true`**: the character stays out of it. No words, no action; its thoughts, state and variables still
+  count. The prompt says that being passive is normal, and the focus lines for *part* and *background* offer it.
+- The others cost no call. The narrator gets them in one line each, with "no need to mention them".
+
 ### 5.2 Settled while building M4
 
 - **The player's words, once.** A called character hears the player's words in its round message ("Right
@@ -305,6 +345,35 @@ be called, whatever their condition; presence only changed when the narrator rem
   parsed block, where it came from (`narrator` / `distributor` / `fallback`), and change counts.
 - **Scene items** are stored on the scene (`items_json`, migration 009); the narrator's `scene.location` and
   `scene.items` create roster objects for names it hasn't introduced.
+
+### 5.2b One scene (settled with the owner)
+
+The play test read as one storyteller paragraph followed by a mismatched paragraph per character, each talking as if
+alone. The characters declare in parallel, so somebody has to make a scene of it: the narrator.
+
+- **What characters bring is material:** `say`, `intent`, plus `want` (what they are after and how they come across)
+  and `keep` (the one line that must stay word for word: a vow, a threat). The narrator may shorten, reword, split,
+  move, postpone or drop lines, keeping voice, meaning and intent.
+- **Weight:** each acting character carries one, from its focus (the centre / close to it / supporting / a brief touch
+  or nothing). It is advice: nobody is owed a mention, a line or a paragraph.
+- **The narrator writes the small things itself:** glances, gestures, a muttered word, an obvious short answer, for
+  characters who didn't act too.
+- **Limits:** no big decisions, promises, confessions or changes of heart for a character; nobody uses what they don't
+  know; never the player's words or actions.
+- **Memory follows the text.** `"said": [{ "who", "to", "text" }]` lists the dialogue as it stands in the prose. A
+  line counts only if the prose bears it out; a declared line that is in the prose but missing from the list is added;
+  the player is never quoted by it. That is what everyone hears, what the director and the gate read next round
+  (`meta.said`), and the speaker is told when it differs: "What you actually said: …", "What you meant to say went
+  unsaid: …", "You said: …". With no list at all the lines stand as declared.
+- A `keep` line missing from the prose: the narrator is told next round.
+
+### 5.3 The record check
+
+A narrator busy with prose forgets parts of the block, and what it forgets goes stale. After the block is read, the
+app looks for gaps: someone here or nearby without a roll-call entry, a world variable without a value (doc 11
+§4.10), dialogue without `said`. Any gap: **one light call** (the distributor's role and tier, prompt `minds-record`)
+reads the prose and fills in only that; nothing missing, no call. The narrator is reminded next round. If the call
+fails, the round goes on: §5.1g's and §5.2b's fallbacks apply. Turn meta: `recordGaps`.
 
 ## 6. The player's input
 
@@ -496,18 +565,21 @@ repair-retry applies once; after that, the fallbacks of §5 step 5 (narrator) or
   "intent": "what they try to do, ≤ 25 words, or \"\"",
   "state": "optional: their physical and emotional condition now, one sentence",
   "vars": [{ "key": "resolve", "set": 6, "why": "short reason" }, { "key": "trust", "to": "#agnes", "delta": -1 }],
+  "review": [{ "id": "t4", "verdict": "change", "text": "the thought as it stands now", "importance": 6 }, { "id": "t7", "verdict": "done" }],
   "remember": [{ "kind": "opinion", "about": "#agnes", "importance": 7, "text": "one statement ≤ 40 words", "tags": ["caseworker"] }],
-  "revise": [{ "id": "t4", "text": "the thought as it stands now", "importance": 6 }],
-  "forget": ["t7"]
+  "want": "what they are after and how they come across, ≤ 25 words"
 }
 ```
+
+Only when they apply: `"pass": true` (§5.1h), `"keep": "the line that must stay word for word"` (§5.2b), `"leave": "where
+to"` and `"sleep": true` (§5.1g). `revise` and `forget` (the earlier form of `review`, doc 11 §5.12) are still read.
 
 Optionally, `"beats": [{ "do": "draws her knife" }, { "say": "Get out." }]` instead of `say` and `intent` when the
 order of words and actions matters (§6): the narrator reads them in that order; `say` and `intent` are derived from
 them.
 
-Clamps: `say` and `intent` by the round's focus tier (§5.1e; at most 240 and 50 words); `state` ≤ 25 words (one sentence); at most 3 `remember`, 3
-`revise` and 5 `forget` per reply; `kind` defaults to `note`, `importance` to 5 (clamped to 1–10); at most 3
+Clamps: `say` and `intent` by the round's focus tier (§5.1e; at most 240 and 50 words); `state` ≤ 25 words (one sentence); at most 5 `remember` per
+reply, 10 changed and 10 dropped or done; `kind` defaults to `note`, `importance` to 5 (clamped to 1–10); at most 4
 active agenda items (doc 11 §5.6–5.8). `vars` may only touch variables this character can see **and** may change (doc 11 §4.4);
 anything else is rejected and logged, never fatal. Whispering (`to` + private) is a TODO.
 
@@ -525,36 +597,42 @@ Written after the prose, fenced as ```` ```round ````, never shown to the player
 ```json
 {
   "briefs": { "#marta": "You see the stranger…", "#tom": "…" },
+  "said": [{ "who": "#marta", "to": "#kael", "text": "Get out." }],
+  "roll": { "#marta": { "place": "here", "awareness": "awake", "state": "Pale and shaking, but defiant." },
+            "#tom": { "place": "nearby", "where": "behind the kitchen door", "awareness": "awake", "state": "same", "hears": true } },
   "spotlight": ["#marta"],
-  "state": { "#marta": "Pale and shaking, but defiant.", "#player": "Bruised ribs, adrenaline high." },
-  "vars": [ { "who": "#marta", "key": "health", "delta": -2, "why": "struck by the bottle" },
-            { "who": "world", "key": "alarm", "set": 2, "why": "glass shattered" } ],
+  "world": { "alarm": 2 },
+  "vars": [ { "who": "#marta", "key": "health", "delta": -2, "why": "struck by the bottle" } ],
   "tags": ["tavern", "ledger", "violence"],
   "evoke": { "#marta": ["debt"] },
   "notes": { "remember": [{ "text": "Tom is the informant", "tags": ["#tom", "informant"] }], "forget": [] },
-  "cast": { "enter": [{ "name": "Guard Captain Held", "appearance": "tall, scarred, city colours" }], "exit": ["#tom"] },
+  "cast": { "enter": [{ "name": "Guard Captain Held", "appearance": "tall, scarred, city colours" }] },
   "objects": [{ "name": "silver locket", "type": "item", "line": "tarnished, engraved with an M" },
               { "name": "#ledger", "gone": true }],
   "scene": { "break": false, "title": null, "location": "#tavern", "items": ["#ledger", "#silver-locket"] },
-  "time": 10
+  "minutes": 10
 }
 ```
 
+- `said`: §5.2b. `roll`: §5.1g. `world`: every world variable's value after the round (doc 11 §4.10).
 - `briefs`: one per present character that perceived anything. Second person, ≤ `briefMaxWords` (default 70).
   What it saw, felt and suffered, and the outcomes that touch it. Others' spoken lines are added by the app
   (§5 step 6), so briefs don't need to quote them. A character the narrator omits gets "nothing notable
   changes" plus the heard lines.
-- `state`: final state sentences; overrides the character's own proposal for the same round.
+- `roll[…].state` (or the older `state` field): the final state sentence; overrides the character's own proposal for
+  the same round.
 - `vars`: checked against each variable's rules; the narrator may change only variables whose `changedBy`
   includes `narrator`.
 - `tags`: situation tags for this round. `evoke`: extra per-character tags. Both feed recall next round (doc 11 §5.4).
 - `notes`: the narrator's own thoughts (owner = narrator; same store and recall as characters' thoughts).
-- `cast.enter`: creates a roster object + sheet; a seeding job fleshes it out. `cast.exit` removes from the scene.
+- `cast.enter`: creates a roster object + sheet; a seeding job fleshes it out. `cast.exit` (still read) is
+  the roll call's "away".
 - `objects`: new roster items (handles assigned by the app), or existing ones by #handle to update their line;
   `"gone": true` when one is destroyed, taken away for good or no longer exists. `scene.items`: what is in view;
   feeds the "Here:" line and thought recall (doc 11 §6). See §5.1d.
 - `vars` entries for relation variables carry `"to"` (doc 11 §4.9).
-- `time`: in-game minutes this round spans (replaces `advance_time`); missing → default.
+- `minutes`: in-game minutes this round spans; missing → default. (`time` is still read; it was renamed because a
+  scenario may have a variable called time.)
 
 ### 9.4 Referee (later: special cases)
 
@@ -625,6 +703,33 @@ that browser and the switch is on; the server holds a round only when both say s
   only queued at the commit, so none runs on an unaccepted reply.
 - **If the accept fails** (a cancel; a failed revision is not a failure: the original block stands), the
   turn ends as a failed attempt; ↻ Retry writes it again.
+
+## 10d. The record of every round (settled with the owner)
+
+- **Every round's snapshot is kept** in a Minds story (legacy stories: the last 16), gzipped, so any round can be
+  written again, returned to or branched from. Rounds whose snapshots were already pruned can't be restored.
+- **Every round's values** go into the turn's meta (`record`: story time, place, every variable per holder, where and
+  how everyone was, their states), as the round ended. A variable that didn't exist yet isn't there: N/A. It goes and
+  comes back with its turn. **No AI ever sees it**, and the transcript the page loads leaves it out.
+- `GET /api/stories/:id/history` (`src/minds/history.ts`) returns it as a table: what the player may see, or everything
+  with `?advanced=1`. Rounds from before the record are rebuilt from the change log (values and states; who was present
+  from the round's own notes) and marked.
+- **UI:** Cast tab → 📈 History: pick the world, a character or a pair; one row per round, changes highlighted. A
+  graph over rounds or story time is later (§14).
+- Row numbers of messages and changes are never reused (migration `022-rowid-floors.sql`): snapshots rely on them.
+
+## 10e. Branching (settled with the owner: a separate copy)
+
+🌿 under a reply (or in the History table) copies the story as it stood right after that round and opens the copy;
+the original isn't touched and the two share nothing.
+
+- **The state after round N** is what round N+1's snapshot saved, or for the last round what stands now. No such
+  snapshot (a round from before §10d): it can't be branched, and the button says so.
+- **Copied** (`src/db/stores/branchStore.ts`, one transaction): the state, the turns and their snapshots up to N, the
+  threads and the change log up to that moment, the scenario and settings as they are now. Every row gets a new id
+  and every reference follows. Not copied: the Revert slot, queued jobs (a missing mind is seeded with the next
+  round), the debug thread log.
+- `POST /api/stories/:id/turns/:turnId/branch` → `{ id, title }`; the title is "… (branch, round N)".
 
 ## 10. Advanced mode and the POV filter
 
@@ -784,8 +889,9 @@ Each milestone is committed on its own and keeps the existing engines working.
 
 ## 14. TODO (explicitly later)
 
-- **Branching:** ↻ regenerates a reply (an earlier one takes the later turns with it); keeping the replaced attempts
-  as alternatives to switch between (per turn, with their snapshots) is later.
+- **Graphs** over the record of every round (§10d), by round or by story time.
+- **Alternatives within one story:** 🌿 makes a separate copy (§10e); keeping the attempts ↻ replaces, to switch between
+  in place, is later.
 - Converting a legacy story to Minds properly (characters → sheets, memory facts → descriptions and thoughts, the
   transcript → a narrator recap); today a switch keeps the transcript and the minds start fresh.
 - The character interviewer for Minds: draft the player's sheet in ≤ 3 questions (doc 11 §2.1); today the player

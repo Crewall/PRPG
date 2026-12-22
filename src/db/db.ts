@@ -118,3 +118,7 @@ export function migrate(db: Db, migrationsDir = MIGRATIONS_DIR): string[] {
   }
   return run;
 }
+
+/** SQL for a row number never used before, not even by a row since deleted (migration 022): snapshots count on it. */
+export const nextRowid = (table: 'agent_messages' | 'variable_changes'): string =>
+  `(SELECT MAX(COALESCE((SELECT MAX(rowid) FROM ${table}), 0), (SELECT floor FROM rowid_floors WHERE name = '${table}')) + 1)`;

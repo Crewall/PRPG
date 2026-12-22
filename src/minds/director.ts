@@ -2,6 +2,7 @@ import type { Story, Turn } from '../domain.ts';
 import { MindAgent } from '../agents/mindAgent.ts';
 import { renderPrompt } from '../agents/prompts.ts';
 import { logger } from '../util/logger.ts';
+import type { SaidLine } from './said.ts';
 import type { Declaration } from './builders.ts';
 import type { PlayerDeclaration } from './contracts.ts';
 import { labelFor, knowsName } from './names.ts';
@@ -43,13 +44,25 @@ function mentioned(deps: RoundDeps, storyId: string, playerId: string | null, pr
 }
 
 /** Who spoke to the player last round (their reply goes back to them). */
-function spokeToPlayer(deps: RoundDeps, playerId: string | null, lastRound: Turn | undefined, presentIds: string[]): string[] {
+export function spokeToPlayer(deps: RoundDeps, playerId: string | null, lastRound: Turn | undefined, presentIds: string[]): string[] {
   if (!playerId || !lastRound) return [];
   const handle = `#${deps.memory.getObject(playerId)?.handle ?? ''}`.toLowerCase();
-  const decls = (lastRound.meta.declarations ?? []) as Declaration[];
-  return decls
-    .filter((d) => d.status === 'acted' && d.say?.trim() && (d.to ?? '').trim().toLowerCase() === handle && presentIds.includes(d.objectId))
-    .map((d) => d.objectId);
+  return [
+    ...new Set(
+      saidLastRound(lastRound)
+        .filter((l) => (l.to ?? '').toLowerCase().split(/[\s,]+/).includes(handle) && presentIds.includes(l.from))
+        .map((l) => l.from),
+    ),
+  ];
+}
+
+/** What the characters said in a round, as it came out in the prose (docs/10 §5.2); older rounds: as declared. */
+export function saidLastRound(round: Turn | undefined): SaidLine[] {
+  if (!round) return [];
+  if (Array.isArray(round.meta.said)) return round.meta.said as SaidLine[];
+  return ((round.meta.declarations ?? []) as Declaration[])
+    .filter((d) => d.status === 'acted' && d.say?.trim())
+    .map((d) => ({ from: d.objectId, say: d.say!.trim(), ...(d.to ? { to: d.to } : {}) }));
 }
 
 export async function resolveDirection(
@@ -57,10 +70,14 @@ export async function resolveDirection(
   story: Story,
   turn: Turn,
   decl: PlayerDeclaration,
-  ctx: { presentIds: string[]; playerId: string | null; lastRound: Turn | undefined; signal: AbortSignal },
+  ctx: { presentIds: string[]; nearbyIds?: string[]; playerId: string | null; lastRound: Turn | undefined; signal: AbortSignal },
 ): Promise<DirectionResult> {
   const { presentIds, playerId, lastRound, signal } = ctx;
-  if (!decl.say.trim() || !presentIds.length) return NO_DIRECTION;
+  if (!decl.say.trim()) return NO_DIRECTION;
+  // Calling out to someone in the next room, by name (docs/10 §5.1g).
+  const calledTo = mentioned(deps, story.id, playerId, ctx.nearbyIds ?? [], `${decl.say}\n${decl.do}`);
+  if (calledTo.length && !mentioned(deps, story.id, playerId, presentIds, decl.say).length) return { ...NO_DIRECTION, to: calledTo, source: 'rule', why: 'named, nearby' };
+  if (!presentIds.length) return NO_DIRECTION;
   if (presentIds.length === 1) return { ...NO_DIRECTION, to: [presentIds[0]], source: 'rule', why: 'the only one here' };
   const named = mentioned(deps, story.id, playerId, presentIds, `${decl.say}\n${decl.do}`);
   if (named.length === 1) return { ...NO_DIRECTION, to: named, source: 'rule', why: 'named in the message' };
@@ -84,10 +101,8 @@ export async function resolveDirection(
     if (lastRound) {
       const lastDecl = lastRound.meta.player as PlayerDeclaration | undefined;
       if (lastDecl?.say) lines.push(`- ${pLabel} (the player): "${lastDecl.say}"`);
-      for (const d of (lastRound.meta.declarations ?? []) as Declaration[]) {
-        if (d.status === 'acted' && d.say?.trim() && presentIds.includes(d.objectId)) {
-          lines.push(`- ${labelFor(deps, story.id, playerId, d.objectId)}${d.to ? ` to ${d.to}` : ''}: "${d.say.trim()}"`);
-        }
+      for (const l of saidLastRound(lastRound)) {
+        if (presentIds.includes(l.from)) lines.push(`- ${labelFor(deps, story.id, playerId, l.from)}${l.to ? ` to ${l.to}` : ''}: "${l.say}"`);
       }
     }
     const user = [

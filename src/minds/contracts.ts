@@ -2,6 +2,9 @@ import { z } from 'zod';
 import { extractJson } from '../llm/jsonCall.ts';
 import { clampWords } from './text.ts';
 import type { VarOp, VarOpKind } from './variables.ts';
+import { parseReview } from './thoughts.ts';
+import { parseRoll } from './presence.ts';
+import { parseSaid } from './said.ts';
 
 // The round's contracts (docs/10 §6, §9): player input lanes, the character
 // reply, the narrator's round block. AI output is parsed leniently — field by
@@ -138,6 +141,14 @@ const listOf = <S extends z.ZodTypeAny>(item: S) =>
     .array(z.unknown())
     .default([])
     .transform((xs) => xs.map((x) => item.safeParse(x)).filter((r) => r.success).map((r) => (r as z.SafeParseSuccess<z.infer<S>>).data));
+/** Variable changes: a list of entries, or a map { "alarm": 2 } / { "alarm": { "delta": 1 } } as models sometimes write it. */
+const VarList = z.preprocess(
+  (raw) =>
+    raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? Object.entries(raw).map(([key, v]) => (v && typeof v === 'object' && !Array.isArray(v) ? { key, ...v } : { key, set: v }))
+      : raw,
+  listOf(VarEntry),
+);
 const Remember = z.object({
   text: z.string().min(1),
   tags: z.array(z.string()).default([]),
@@ -164,6 +175,8 @@ const Revise = z.object({
   tags: z.array(z.string()).optional(),
 });
 const Forget = z.union([z.string(), z.number()]).transform(String);
+/** The verdicts on the thoughts shown this round (docs/11 §5.12): a list, or a map { "t3": "keep" }. */
+const Review = z.unknown().transform(parseReview);
 
 // ---- The character's reply (docs/10 §9.1) ----
 
@@ -189,16 +202,32 @@ const CharacterReplyShape = {
   say: Str.default(''),
   to: Str.optional(),
   intent: Str.default(''),
+  /** What it is after in this moment, and how it comes across: for the storyteller (docs/10 §5.2). */
+  want: Str.default(''),
+  /** The one line that must stay word for word (a vow, a threat). */
+  keep: Str.default(''),
+  /** Staying out of it this round. */
+  pass: z.preprocess((x) => x === true || x === 'true', z.boolean()),
   /** Words and actions in order, when the order matters (docs/10 §6, §9.1). */
   beats: listOf(BeatEntry),
   state: Str.optional(),
-  vars: listOf(VarEntry),
+  /** Leaving the place: where to (docs/10 §5.1g). */
+  leave: z.preprocess((x) => (x === true ? 'elsewhere' : x === false ? undefined : x), Str.optional()),
+  /** Lying down to sleep. */
+  sleep: z.boolean().optional(),
+  vars: VarList,
+  review: Review,
   remember: listOf(Remember),
   revise: listOf(Revise),
   forget: listOf(Forget),
   outcomes: Outcomes,
 };
 export type CharacterReply = Omit<z.infer<z.ZodObject<typeof CharacterReplyShape>>, 'beats'> & { beats: Beat[] };
+
+/** The review as sent to providers that enforce structured outputs. */
+const ReviewWire = z
+  .array(z.object({ id: z.string(), verdict: z.enum(['keep', 'change', 'done', 'drop']), text: z.string().optional(), importance: z.number().optional() }))
+  .optional();
 
 /** Outcomes as sent to providers that enforce structured outputs (docs/11 §5.11). */
 const OutcomesWire = z
@@ -217,8 +246,14 @@ export const CharacterReplyWire = z.object({
   say: z.string(),
   to: z.string().optional(),
   intent: z.string(),
+  want: z.string().optional(),
+  keep: z.string().optional(),
+  pass: z.boolean().optional(),
   beats: z.array(z.object({ say: z.string().optional(), do: z.string().optional() })).optional(),
   state: z.string().optional(),
+  leave: z.string().optional(),
+  sleep: z.boolean().optional(),
+  review: ReviewWire,
   vars: z
     .array(
       z.object({
@@ -278,8 +313,14 @@ export function parseCharacterReply(raw: unknown): CharacterReply & { problems: 
   say = clampWords(say, REPLY_MAX_SAY).text;
   intent = clampWords(intent, REPLY_MAX_INTENT).text;
   const state = value.state ? clampWords(value.state, 25).text : undefined;
+  if (value.pass) {
+    // Passing: no words, no action (its state, thoughts and variables still count).
+    return { ...value, beats: [], say: '', intent: '', want: '', keep: '', state, to: undefined, problems };
+  }
+  const want = clampWords(value.want, 25).text;
+  const keep = clampWords(value.keep, 60).text;
   const to = value.to?.trim() ? (value.to.trim().startsWith('#') ? value.to.trim() : `#${value.to.trim()}`) : undefined;
-  return { ...value, beats, say, intent, state, to, problems };
+  return { ...value, beats, say, intent, want, keep, state, to, problems };
 }
 
 // ---- The narrator's round block (docs/10 §9.3) ----
@@ -288,7 +329,9 @@ const RoundBlockShape = {
   briefs: z.record(z.string(), Str).default({}),
   spotlight: z.array(Str).default([]),
   state: z.record(z.string(), Str).default({}),
-  vars: listOf(VarEntry),
+  vars: VarList,
+  /** Every world variable's value as it stands after the round, changed or not: { "time": 10 } (docs/11 §4.10). */
+  world: z.record(z.string(), z.unknown()).default({}),
   tags: z.array(Str).default([]),
   evoke: z.record(z.string(), z.array(Str)).default({}),
   notes: z.object({ remember: listOf(Remember), forget: listOf(Forget) }).default({}),
@@ -320,6 +363,8 @@ const RoundBlockShape = {
       items: z.array(Str).optional(),
     })
     .default({}),
+  /** The in-story minutes the round took. Written as "minutes" ("time" on older blocks): a story may have a variable called time. */
+  minutes: z.number().min(0).max(7 * 24 * 60).optional(),
   time: z.number().min(0).max(7 * 24 * 60).optional(),
   /** The player character, created or completed by the narrator (docs/11 §2.1): fills only empty fields. */
   player: z.object({ name: Str.optional(), pronouns: Str.optional(), appearance: Str.optional(), knownAs: Str.optional() }).optional(),
@@ -329,12 +374,17 @@ const RoundBlockShape = {
   ties: z.record(z.string(), z.record(z.string(), Str)).default({}),
   /** Who falls asleep, passes out or wakes: { "#handle": "asleep" | "unconscious" | "awake" } (docs/10 §5.1f). */
   awareness: z.record(z.string(), Str).default({}),
+  /** The roll call (docs/10 §5.1g): where everyone here or nearby is as the round ends, and how they are. */
+  roll: z.unknown().transform(parseRoll),
+  /** The dialogue as it stands in the prose, the player's words aside (docs/10 §5.2); undefined when not given. */
+  said: z.unknown().transform(parseSaid),
 };
 export type RoundBlock = z.infer<z.ZodObject<typeof RoundBlockShape>>;
 
 export function parseRoundBlock(raw: unknown): { block: RoundBlock; problems: string[] } {
   const { value, problems } = parseFields(RoundBlockShape, raw);
-  return { block: value, problems };
+  const minutes = value.minutes ?? value.time;
+  return { block: { ...value, minutes, time: minutes }, problems };
 }
 
 /** An empty block (nothing changes). */
@@ -388,6 +438,7 @@ const DialogueReplyShape = {
   say: Str.default(''),
   gesture: Str.default(''),
   state: Str.optional(),
+  review: Review,
   remember: listOf(Remember),
   revise: listOf(Revise),
   forget: listOf(Forget),
@@ -415,6 +466,7 @@ export const DialogueReplyWire = z.object({
   say: z.string(),
   gesture: z.string().optional(),
   state: z.string().optional(),
+  review: ReviewWire,
   remember: z
     .array(z.object({ kind: z.enum(['agenda', 'opinion', 'feeling', 'note', 'expectation']).optional(), about: z.string().optional(), importance: z.number().optional(), confidence: z.number().optional(), hope: z.enum(['hope', 'fear', 'neutral']).optional(), horizon: z.enum(['soon', 'today', 'later']).optional(), basis: z.string().optional(), text: z.string(), tags: z.array(z.string()) }))
     .optional(),

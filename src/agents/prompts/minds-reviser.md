@@ -6,8 +6,9 @@ now **edited the prose**. Rewrite the block so it matches the edited prose. You 
 - Same JSON shape as the original block; keep every field and entry that is still true.
 - Change what the edit changed: briefs (what each character now perceived: second person, at most
   {{briefMaxWords}} words, people by #handle), states, vars, newcomers (cast), places and things (objects),
-  names learned, ties, who fell asleep, passed out or woke ("awareness": { "#handle": "asleep" | "unconscious" |
-  "awake" }), spotlight, tags, time. Someone not awake gets no brief.
+  names learned, ties, where everyone is and how ("roll": place here / nearby / away, where,
+  awareness, state), the lines spoken ("said", word for word as in the edited prose, not the
+  player's), "world" (every world variable's value after the round), spotlight, tags, minutes. Someone not awake gets no brief.
 - Drop what the edit removed; add only what the edited prose clearly shows. Never invent beyond it.
 - Use only #handles that appear in the round message or the original block.
 

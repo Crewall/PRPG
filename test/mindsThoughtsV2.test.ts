@@ -4,7 +4,7 @@ import { mindsHarness, round } from './fixtures/minds.ts';
 import type { MindsHarness } from './fixtures/minds.ts';
 import { registerHttpRoutes } from '../src/api/http.ts';
 import { applyThoughtOps, thoughtLens } from '../src/minds/service.ts';
-import { clampImportance, currentImportance, normalizeKind, renderThought } from '../src/minds/thoughts.ts';
+import { clampImportance, currentImportance, normalizeKind, parseReview, renderThought } from '../src/minds/thoughts.ts';
 
 // Thoughts v2 (docs/11 §5.6–5.10): kinds, importance, fading, revising, the agenda, and who sees what.
 
@@ -49,19 +49,28 @@ describe('thoughts v2', () => {
     h.script.narrator.push(round('Rain.', { briefs: {} }));
     await h.play('I wait.');
     const ask = h.requests('character:Marta').at(-1)!.messages.at(-1)!.content;
-    expect(ask).not.toContain('Your agenda:'); // she wrote it herself: already in her thread
+    // The whole agenda, and what she wrote herself, come back with the ids she needs to change them (docs/11 §5.12).
+    expect(ask).toMatch(/Your agenda:\nt2 · .*agenda, 8\/10 \[ledger\] Keep the ledger out of sight\./);
+    expect(ask).toMatch(/You noted lately:\nt1 · .*opinion of #tom, 7\/10/);
+    expect(ask).toContain('every goal on your agenda (t2)');
     const lens = thoughtLens(h.app, h.storyId);
     expect(lens.render(op)).toMatch(/^t1 · Day 1, \d\d:\d\d · opinion of #tom, 7\/10 \[drink\] Tom talks too much when he drinks\.$/);
   });
 
-  it('agenda items are capped at three; revising keeps the old one as history; restating renews', () => {
+  it('agenda items are capped at four; the least important gives way; revising keeps the old one as history; restating renews', () => {
     h = mindsHarness();
     const oid = h.app.memory.createObject({ storyId: h.storyId, type: 'character', name: 'Ada', aliases: [], summary: '', salience: 0.5, status: 'active' }).id;
     h.app.sheets.upsert(h.storyId, oid, {});
-    const goals = ['Find the map.', 'Pay the debt.', 'Leave town.', 'Learn to sail.'].map((text) => ({ kind: 'agenda', text, tags: [] }));
+    const goals = ['Find the map.', 'Pay the debt.', 'Leave town.', 'Learn to sail.'].map((text) => ({ kind: 'agenda', text, tags: [] as string[], importance: 5 }));
     const r = applyThoughtOps(h.app, h.storyId, oid, { remember: goals }, 'seed');
-    expect(r.added).toHaveLength(3);
-    expect(r.notes.join(' ')).toContain('already have 3 goals');
+    expect(r.added).toHaveLength(4);
+    // Full: a goal that matters less is refused; one that matters as much takes the place of the least important.
+    const weak = applyThoughtOps(h.app, h.storyId, oid, { remember: [{ kind: 'agenda', text: 'Buy a hat.', importance: 4 }] }, 'self');
+    expect(weak.added).toHaveLength(0);
+    expect(weak.notes.join(' ')).toContain('already have 4 goals');
+    const same = applyThoughtOps(h.app, h.storyId, oid, { remember: [{ kind: 'agenda', text: 'Find a boat.', importance: 5 }] }, 'self');
+    expect(same.notes.join(' ')).toContain('Your goal t1 ("Find the map.") gave way to "Find a boat."');
+    expect(h.app.thoughts.bySeq(h.storyId, oid, 1)!.status).toBe('displaced');
 
     const r2 = applyThoughtOps(h.app, h.storyId, oid, { revise: [{ id: 't2', text: 'Pay half the debt now.', importance: 6 }] }, 'self');
     expect(r2.revised[0].text).toBe('Pay half the debt now.');
@@ -71,8 +80,8 @@ describe('thoughts v2', () => {
     expect(all.at(-1)!.revises).toBe(all.find((t) => t.seq === 2)!.id);
 
     h.app.stories.advanceClock(h.storyId, 120);
-    applyThoughtOps(h.app, h.storyId, oid, { remember: [{ text: 'Find the map.', tags: [] }] }, 'self');
-    expect(h.app.thoughts.list(h.storyId, oid).find((t) => t.seq === 1)!.renewedClockMin).toBe(h.app.stories.getStory(h.storyId)!.clockMin);
+    applyThoughtOps(h.app, h.storyId, oid, { remember: [{ text: 'Leave town.', tags: [] }] }, 'self');
+    expect(h.app.thoughts.list(h.storyId, oid).find((t) => t.seq === 3)!.renewedClockMin).toBe(h.app.stories.getStory(h.storyId)!.clockMin);
   });
 
   it('thoughts fade by importance over in-story time; agenda, pinned and 8–10 never do; rewind brings them back', async () => {
@@ -217,7 +226,76 @@ describe('thoughts v2', () => {
   });
 });
 
+describe('the review (docs/11 §5.12)', () => {
+  let h: MindsHarness;
+  afterEach(() => h.close());
+
+  it('a character changes, finishes and drops its own thoughts by the ids it is shown', async () => {
+    h = mindsHarness();
+    await h.opening();
+    const marta = h.idOf('Marta');
+    const say = (body: object) => {
+      h.script.characters['Marta'] = [JSON.stringify({ say: '', ...body })];
+      h.script.characters['Tom'] = [JSON.stringify({ say: '' })];
+    };
+    const goals = ['Hide the ledger.', 'Pay the brewer.', 'Get rid of Tom.', 'Mend the roof.'].map((text) => ({ kind: 'agenda', text, importance: 6, tags: ['inn'] }));
+    say({ remember: goals });
+    h.script.narrator.push(round('Quiet.', { briefs: {} }));
+    await h.play('"Marta?"');
+
+    say({ review: [{ id: 't1', verdict: 'change', text: 'Burn the ledger.', importance: 8 }, { id: 't2', verdict: 'done' }, { id: 't3', verdict: 'drop' }, { id: 't4', verdict: 'keep' }] });
+    h.script.narrator.push(round('Quiet still.', { briefs: {} }));
+    await h.play('"Marta?"');
+    const ask = h.requests('character:Marta').at(-1)!.messages.at(-1)!.content;
+    expect(ask).toContain('every goal on your agenda (t1, t2, t3, t4)');
+    const all = h.app.thoughts.list(h.storyId, marta, { includeRevoked: true });
+    expect(all.map((t) => `${t.seq}:${t.status}`)).toEqual(['1:revised', '2:done', '3:revoked', '4:active', '5:active']);
+    expect(all[4]).toMatchObject({ text: 'Burn the ledger.', kind: 'agenda', importance: 8, revises: all[0].id });
+
+    // The agenda as it now stands, every round.
+    say({});
+    h.script.narrator.push(round('Rain.', { briefs: {} }));
+    await h.play('"Marta?"');
+    const next = h.requests('character:Marta').at(-1)!.messages.at(-1)!.content;
+    expect(next).toMatch(/Your agenda:\nt4 · .*Mend the roof\.\nt5 · .*Burn the ledger\./);
+  });
+
+  it('a thought already in the thread comes back for review when its topic comes up', async () => {
+    h = mindsHarness();
+    await h.opening();
+    const quiet = () => {
+      h.script.characters['Marta'] = [JSON.stringify({ say: '' })];
+      h.script.characters['Tom'] = [JSON.stringify({ say: '' })];
+    };
+    h.script.characters['Marta'] = [JSON.stringify({ say: '', remember: [{ kind: 'note', importance: 6, text: 'The ledger is under the floor.', tags: ['ledger'] }] })];
+    h.script.characters['Tom'] = [JSON.stringify({ say: '' })];
+    h.script.narrator.push(round('Quiet.', { briefs: {} }));
+    await h.play('"Marta?"');
+    quiet();
+    h.script.narrator.push(round('Quiet.', { briefs: {} }));
+    await h.play('"Marta?"'); // shown with its id
+    quiet();
+    h.script.narrator.push(round('A board creaks.', { briefs: { '#marta': 'Tom lifts a floorboard and pulls out the ledger.' } }));
+    await h.play('"Marta?"');
+    expect(h.requests('character:Marta').at(-1)!.messages.at(-1)!.content).not.toContain('under the floor'); // nothing about it
+    quiet();
+    h.script.narrator.push(round('Silence.', { briefs: {} }));
+    await h.play('"Marta?"');
+    expect(h.requests('character:Marta').at(-1)!.messages.at(-1)!.content).toMatch(/Touched by this moment:\nt1 · .*The ledger is under the floor\./);
+  });
+});
+
 describe('thought helpers', () => {
+  it('reads verdicts leniently: a list or a map, unknown words left out', () => {
+    expect(parseReview([{ id: 't3', verdict: 'Kept' }, { id: 4, verdict: 'reworded', text: 'New.' }, { id: 't5', importance: 2 }, { id: 't6', verdict: '???' }, { id: 'x', verdict: 'keep' }, { id: 't3', verdict: 'drop' }])).toEqual([
+      { id: 't3', verdict: 'keep' },
+      { id: 't4', verdict: 'change', text: 'New.' },
+      { id: 't5', verdict: 'change', importance: 2 },
+    ]);
+    expect(parseReview({ t1: 'achieved', t2: { verdict: 'obsolete' } })).toEqual([{ id: 't1', verdict: 'done' }, { id: 't2', verdict: 'drop' }]);
+    expect(parseReview('nonsense')).toEqual([]);
+  });
+
   it('normalize kinds and importance; render each kind', () => {
     expect(normalizeKind('Plan')).toBe('agenda');
     expect(normalizeKind('impression')).toBe('opinion');
@@ -227,7 +305,7 @@ describe('thought helpers', () => {
     expect(clampImportance('high')).toBe(5);
     const base = { seq: 3, tags: ['#agnes', 'file'], text: 'She reads the file, not me.', createdClockMin: null };
     expect(renderThought({ ...base, kind: 'opinion', importance: 7 }, { aboutHandle: 'agnes' })).toBe('t3 · opinion of #agnes, 7/10 [file] She reads the file, not me.');
-    expect(renderThought({ ...base, kind: 'agenda', importance: 7 })).toBe('t3 · agenda [#agnes, file] She reads the file, not me.');
+    expect(renderThought({ ...base, kind: 'agenda', importance: 7 })).toBe('t3 · agenda, 7/10 [#agnes, file] She reads the file, not me.');
     expect(renderThought({ ...base, kind: 'note', importance: 4 }, { current: 2 })).toBe('t3 · 2/10 [#agnes, file] She reads the file, not me.');
   });
 });

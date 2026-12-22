@@ -496,3 +496,10 @@ table.vars.rel td { padding: 2px 6px; white-space: nowrap; }
 
 /* A group of options inside another (Story options → Minds engine → Expectations). */
 .opt-sub { margin: 6px 0 6px 4px; padding-left: 10px; border-left: 2px solid var(--border); }
+
+/* ---- History: every value, round by round (docs/10 §10d) ---- */
+.history-scroll { overflow: auto; max-height: 65vh; }
+table.history th { text-align: left; font-weight: 500; padding: 4px 6px; position: sticky; top: 0; background: var(--panel, var(--bg)); white-space: nowrap; }
+table.history td { min-width: 56px; }
+table.history td.changed { font-weight: 600; color: var(--accent); }
+table.history tr.rebuilt td { opacity: .65; }

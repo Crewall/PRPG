@@ -1,4 +1,5 @@
 import type { Db, Row } from '../db.ts';
+import { nextRowid } from '../db.ts';
 import { id } from '../../util/id.ts';
 
 // Minds threads (docs/10 §8) on top of agent_messages: an append-only log
@@ -38,8 +39,8 @@ export function createThreadStore(db: Db) {
       const now = Date.now();
       const mid = id();
       db.prepare(
-        `INSERT INTO agent_messages (id, session_id, turn_id, role, content, pinned, kind, compacted, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 0, ?, 0, ?, ?)`,
+        `INSERT INTO agent_messages (rowid, id, session_id, turn_id, role, content, pinned, kind, compacted, created_at, updated_at)
+         VALUES (${nextRowid('agent_messages')}, ?, ?, ?, ?, ?, 0, ?, 0, ?, ?)`,
       ).run(mid, sessionId, msg.turnId ?? null, msg.role, msg.content, msg.kind ?? 'log', now, now);
       return rowToMessage(db.prepare(`${select} WHERE id = ?`).get<Row>(mid)!);
     },

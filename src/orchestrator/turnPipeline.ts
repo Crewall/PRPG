@@ -35,6 +35,8 @@ import type { Story, Turn } from '../domain.ts';
 import type { Db } from '../db/db.ts';
 import type { SheetStore, ThoughtStore, VariableStore, NameStore, TieStore, MetStore } from '../db/stores/mindsStore.ts';
 import type { ThreadStore } from '../db/stores/threadStore.ts';
+import type { BranchStore } from '../db/stores/branchStore.ts';
+import { takeRecord } from '../minds/history.ts';
 import { runMindsRound } from '../minds/round.ts';
 import { runDialogueExchange } from '../minds/dialogue.ts';
 import type { PendingReview, ReplayInput, RoundDeps } from '../minds/round.ts';
@@ -61,6 +63,7 @@ export interface PipelineDeps {
   memory: MemoryStore;
   summaries: SummaryStore;
   snapshots: SnapshotStore;
+  branches: BranchStore;
   npcProfiles: NpcProfileStore;
   registry: LlmRegistry;
   contexts: ContextBuilder;
@@ -174,7 +177,7 @@ export class TurnPipeline {
   /**
    * Regenerate (Retry): undo a turn — by default the story's last one — and run it once more with the same input
    * and options. An earlier turn takes every later turn with it (the story is restored to just before it); the
-   * earlier attempt is lost (branching is a TODO, docs/10 §14). `expectTurnId` is the story's last turn as the
+   * earlier attempt is lost (to keep it, branch first: `branch` below). `expectTurnId` is the story's last turn as the
    * client knows it: if the story moved on since, nothing is undone.
    */
   async retry(storyId: string, out: TurnEmitter, opts: { turnId?: string; expectTurnId?: string; review?: boolean } = {}): Promise<Turn | undefined> {
@@ -207,6 +210,23 @@ export class TurnPipeline {
       stories.deleteTurnsFrom(storyId, target.index);
       return this.runLocked(storyId, target.playerInput, out, runOpts);
     });
+  }
+
+  /**
+   * Branch (docs/10 §10e): a separate copy of the story as it stood right after this turn. The original goes on as it
+   * is; the copy shares nothing with it. No lock needed: the copy is made in one go, from what is saved.
+   */
+  branch(storyId: string, turnId: string): { id: string; title: string } | { error: string; status: number } {
+    const { stories, snapshots, branches } = this.deps;
+    const story = stories.getStory(storyId);
+    const turn = stories.getTurn(turnId);
+    if (!story || !turn || turn.storyId !== storyId) return { error: 'that message is no longer in the story — reload', status: 404 };
+    if (story.settings.engine !== 'minds') return { error: 'only Minds stories can be branched', status: 409 };
+    if (turn.status !== 'complete') return { error: 'this round isn\'t finished: accept or retry it first', status: 409 };
+    const state = snapshots.stateAfter(storyId, turn.index);
+    if (!state) return { error: 'this round is from before every round was saved, so the story can\'t be branched here', status: 409 };
+    const title = `${story.title.replace(/ \(branch, round \d+\)$/, '')} (branch, round ${turn.index + 1})`;
+    return { id: branches.branch(storyId, turn.index, state, title), title };
   }
 
   /** Undo one turn from its snapshot; without one (older stories), drop the turn and its transcript messages. */
@@ -377,6 +397,8 @@ export class TurnPipeline {
               review: !!opts.review && story.settings.minds.reviewReplies,
               setStage: (s) => (stage = s),
             });
+        // The round's record (docs/10 §10d): every value as it now stands, for looking back.
+        if (finalTurn.status === 'complete') stories.updateTurn(turn.id, { meta: { record: takeRecord(this.roundDeps(), storyId) } });
         out.final(finalTurn);
         return finalTurn;
       }

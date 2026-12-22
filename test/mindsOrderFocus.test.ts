@@ -150,7 +150,7 @@ describe('character order', () => {
         h.script.characters['Marta'] = [JSON.stringify({ say: '' })];
         h.script.characters['Tom'] = [JSON.stringify({ say: '' })];
         h.script.narrator.push(round(`Quiet ${tag}.`, { briefs: {} }));
-        await h.play('I wait.');
+        await h.play('I wait.', { force: [h.idOf('Marta'), h.idOf('Tom')] });
       }
       const turns = [...h.app.stories.recentTurns(h.storyId, 5)].sort((a, b) => a.index - b.index);
       const orders = turns.slice(1).map((t) => (t.meta.presentNpcIds as string[]).map((oid) => h.app.memory.getObject(oid)!.name).join(','));
@@ -159,16 +159,12 @@ describe('character order', () => {
       expect(m).toBeGreaterThan(0);
       expect(t).toBeGreaterThan(0);
       expect(orders.at(-1)!.startsWith('Tom') ? t < m : m < t).toBe(true);
-      // Said outright too, or the narrator keeps the order of its own earlier prose.
-      const ask = h.requests('narrator').at(-1)!.messages.at(-1)!.content;
-      expect(ask).toContain(`Order this round: ${orders.at(-1)!.startsWith('Tom') ? '#tom → #marta' : '#marta → #tom'}. Tell what they say and do in this order`);
-      expect(h.requests('narrator').at(-1)!.system).toContain('**Vary who goes first.**');
     } finally {
       h.close();
     }
   });
 
-  it('whoever the player speaks to comes first; nobody else acting means no order line', async () => {
+  it('whoever the player speaks to is read first; those not acting come after, in one line each', async () => {
     const h = mindsHarness();
     try {
       await h.opening();
@@ -180,13 +176,15 @@ describe('character order', () => {
       await h.play('"What do you think?"');
       expect(h.app.stories.listTurns(h.storyId).at(-1)!.meta.direction).toMatchObject({ to: [h.idOf('Tom')] });
       expect(h.app.stories.lastTurn(h.storyId)!.meta.presentNpcIds).toEqual([h.idOf('Marta'), h.idOf('Tom')]); // the round's own order
-      expect(ask()).toContain('Order this round: #tom → #marta.');
+      expect(ask()).toMatch(/Characters in this moment:\n#tom \(Tom[\s\S]*\n#marta \(Marta/);
+      expect(ask()).toContain('not a paragraph per character');
 
       h.script.director.push(JSON.stringify({ to: ['#tom'], react: [], all: false }));
       h.script.characters['Tom'] = [JSON.stringify({ say: 'Aye.' })];
       h.script.narrator.push(round('Tom nods again.', { briefs: {} }));
       await h.play('"And you?"');
-      expect(ask()).not.toContain('Order this round');
+      expect(ask()).toMatch(/Also here, not involved[^\n]*\n- #marta \(Marta/);
+      expect(ask()).not.toContain('not a paragraph per character');
     } finally {
       h.close();
     }

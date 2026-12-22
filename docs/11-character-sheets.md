@@ -1,6 +1,6 @@
 # 11 — Character sheets: description, state, variables, thoughts
 
-**Status: built (milestones M2, M4, M6 and M7 of doc 10)**, seeding, recaps after compaction, the public profile (§2.4), the guaranteed player character (§2.1), names that are learned (§2.5), the narrator's hand-over and ties (§2.3, §2.6), relation variables (§4.9), the guided scenario editor (§4.8), thoughts v2 with kinds, importance and fading (§5.6–5.9), opinions kept in proportion (§5.7b), the character's nature (§2.7), expectations v2 (§5.11: results, causes, consequences, the owner's own rounds, settings), the full character sheet (§5.10), hand edits that stick (§5.10c) and adding a character during play (§2.2) included; the compactor does not propose thought merges yet (doc 10 §14). Part of the Minds engine ([doc 10](10-minds-engine.md)). This doc defines what a
+**Status: built (milestones M2, M4, M6 and M7 of doc 10)**, seeding, recaps after compaction, the public profile (§2.4), the guaranteed player character (§2.1), names that are learned (§2.5), the narrator's hand-over and ties (§2.3, §2.6), relation variables (§4.9), the guided scenario editor (§4.8), thoughts v2 with kinds, importance and fading (§5.6–5.9), opinions kept in proportion (§5.7b), the character's nature (§2.7), expectations v2 (§5.11: results, causes, consequences, the owner's own rounds, settings), the review of thoughts every round (§5.12), world variables stated every round (§4.10), the full character sheet (§5.10), hand edits that stick (§5.10c) and adding a character during play (§2.2) included; the compactor does not propose thought merges yet (doc 10 §14). Part of the Minds engine ([doc 10](10-minds-engine.md)). This doc defines what a
 character *is* in data, who may see and change each part, and how its self-written memory works.
 
 ---
@@ -405,6 +405,22 @@ Settled with the owner: pairs exist **for characters who have met**.
 - **The sheet** (§5.10) has a "Toward others" table: one row per person met, one column per relation variable,
   editable in advanced mode.
 
+### 4.10 World variables, every round (settled with the owner)
+
+The play test: a `time` variable ("update it whenever the time of the story moves") never moved. The narrator saw it
+only in its opening instructions, small slips (no `who`, `#world`, `Time`) lost the change, and it was never told.
+
+- **Every round message ends with the list** of world variables the narrator keeps: value now, and the "when it
+  changes" text.
+- **The block's `world` states each one's value after the round**, changed or not: the value itself, not a step. A
+  value that differs is a change (it goes through the rules and the log like any other); one restated is none. A
+  `vars` entry for a world variable still works; when both speak, a new value in `world` wins.
+- **Slips are understood:** the key in another shape ("Time", "Time (hours)"), `#world`, no `who` or a wrong one for a
+  world variable, `vars` written as a map, a number with its unit or range ("9 hours", "9/24").
+- **What isn't applied is said:** an unknown key, a missing holder, a value the rules refuse: a note with the next
+  round. A variable left out is filled in by the record check (doc 10 §5.3) and mentioned too.
+- The app's own clock is the block's `minutes`; it is separate from any variable.
+
 ## 5. Thoughts (self-written memory)
 
 ### 5.1 Why
@@ -471,7 +487,7 @@ app can bring the right ones back at the right time.
 **Selection:**
 
 1. Candidates are O's active, unpinned thoughts with at least one tag in the active set, minus those already
-   shown since the last compaction.
+   shown since the last compaction (those come back for review instead, §5.12).
 2. Score = 2 × matching tags + recency.
 3. Take the highest until `thoughtRecallTokens` (default 300) is used.
 4. They go into the round message as `You recall: t12 [ledger, #marta] Marta keeps the ledger under the counter.`
@@ -509,7 +525,7 @@ each round when something important happened, fading when old.
 
 | Kind | What it holds | `about` | Fades |
 |---|---|---|---|
-| `agenda` | What they are after and how: a goal or a plan. At most 3 active per character. | — | never; dropped or revised when done |
+| `agenda` | What they are after and how: a goal or a plan. At most 4 active per character (§5.12). | — | never; dropped or revised when done |
 | `opinion` | What they think of someone (or something): an impression, a judgement. | required (#handle) | by importance |
 | `feeling` | A deep feeling: love, fear, guilt, a grudge, a longing. | optional | by importance |
 | `note` | A fact or event worth keeping: something learned, a promise, a secret. | optional | by importance |
@@ -521,7 +537,7 @@ each round when something important happened, fading when old.
 - **8–10 never fade.** **9–10 and the agenda are always on their mind** (like pinned).
 
 **What is worth noting.** The character prompt asks for a note only when something happened that matters to
-them, at most 3 per reply, a few words to one sentence each; trivia is skipped. Conflicting opinions about the
+them, at most 5 per reply, a few words to one sentence each; trivia is skipped. Conflicting opinions about the
 same person may stand side by side: that is ambivalence, and the sheet shows them together.
 
 ### 5.7 Fading (settled with the owner: fade by importance)
@@ -558,17 +574,17 @@ not the seeder, not the user), opinions and feelings **about someone** are held 
 
 ### 5.8 Revising
 
-`revise: [{ "id": "t7", "text": "…", "importance": 6 }]` (at most 3 per reply) replaces a thought: the old one
+A `change` verdict (§5.12; or the older `revise: [{ "id": "t7", "text": "…", "importance": 6 }]`) replaces a thought: the old one
 becomes `revised` (kept as history: the sheet shows "was: …"), a new one takes its place with the same kind,
-`about` and tags unless given, and `revises` pointing at the old one. `forget` stays for dropping a thought.
+`about` and tags unless given, and `revises` pointing at the old one. `drop` (or `forget`) lets a thought go.
 
 ### 5.9 How thoughts reach the minds
 
 - **Rendering:** `t12 · Day 2, 19:40 · opinion of #agnes, 7/10 [caseworker] She says what the file says, not
-  what she sees.` Agenda: `t3 · agenda · Keep Agnes out of the foster system.` A note: `t9 · Day 1, 08:10 · 5/10
+  what she sees.` Agenda: `t3 · agenda, 7/10 · Keep Agnes out of the foster system.` A note: `t9 · Day 1, 08:10 · 5/10
   [kettle] Rin promised the copper kettle.`
-- **The character's round message:** "Your agenda:" and "Always on your mind:" (agenda, pinned and 9–10, each
-  shown once per thread window as pinned thoughts are, §5.4), then "You recall:".
+- **The character's round message:** "Your agenda:" (all of it, every round), "Always on your mind:" (pinned and 9–10,
+  once per thread window, §5.4), "You recall:", "You noted lately:" and "Touched by this moment:" (§5.12).
 - **Recall score** = 2 × matching tags + 2 if its `about` is present + current importance ÷ 2 + recency; the
   `about` person counts as a tag. Taking the best within `thoughtRecallTokens`, as before. Recalled thoughts are
   renewed.
@@ -637,6 +653,22 @@ character is surprised, and the view weakens. Guesses live here instead of in op
 - The seeder may write one or two; the sheet shows them in their own group, with confidence, hope/fear and
   horizon, all editable.
 
+### 5.12 The review, every round (settled with the owner)
+
+The play test: agendas went stale. A character never saw the ids of what it wrote itself, so it could not change or
+drop it; it could only add.
+
+- **What it sees:** its whole agenda every round; what it wrote since it was last called ("You noted lately:"); and
+  thoughts already in its thread whose topic or person came up ("Touched by this moment:", at most 8). All with ids.
+- **What it says:** `"review": [{ "id": "t7", "verdict": "keep" | "change" | "done" | "drop", "text", "importance" }]`,
+  after what just happened: every goal gets a verdict, other thoughts only when they aren't "keep". Unmarked means
+  kept. Often nothing changes; a turn of events may change several. Read leniently (a list or a map, near words).
+- `done` closes a thought as reached or settled (status `done`), `drop` revokes it, `change` revises it (§5.8). A change
+  that changes nothing is ignored.
+- **A full agenda (4):** a new goal takes the place of the least important unpinned one if it matters at least as much
+  (status `displaced`; the character is told); otherwise it isn't kept, and the character is told that too.
+- **No measure of staleness**, on purpose: a goal may be a long-term one.
+
 ### 5.10 The character sheet (advanced mode; settled with the owner)
 
 Advanced mode → a character's card → **Sheet**: everything about one mind on one page, each part editable in
@@ -646,7 +678,7 @@ place.
 - **Variables:** every variable they hold, with inline editors (number field, text, choice, yes/no, list);
   hidden ones marked.
 - **Toward others:** relation variables, one row per person met (§4.9).
-- **Agenda:** up to 3 goals, editable, with add.
+- **Agenda:** up to 4 goals, editable, with add.
 - **Opinions and feelings, by person:** grouped under each person (as the character knows them), with
   importance shown as a 1–10 bar; mixed opinions sit together.
 - **Notes:** the other thoughts, highest current importance first.

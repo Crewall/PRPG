@@ -58,6 +58,7 @@ describe('the public profile and the player character', () => {
         player: { name: 'Rin', pronouns: 'she/her', appearance: 'Short, sea-green coat, a scar on the chin.' },
         cast: { enter: [{ name: 'Marta', pronouns: 'she/her', appearance: 'Stout.' }] },
         briefs: { '#marta': '#rin steps in out of the rain.' },
+        world: { alarm: 0 },
       }),
     );
     const c = await h.play('');
@@ -151,7 +152,7 @@ describe('the Threads view and Minds scenes', () => {
     await h.play('"Hello."');
     const calls = listCalls(h.app, h.storyId);
     const turn2 = calls.filter((c) => c.turnIndex === 1);
-    expect(turn2.map((c) => `${c.mind}:${c.status}`).sort()).toEqual(['Director: who is spoken to:done', 'Marta:done', 'Narrator:done', 'Tom:failed']);
+    expect(turn2.map((c) => `${c.mind}:${c.status}`).sort()).toEqual(['Director: who is spoken to:done', 'Marta:done', 'Narrator:done', 'Record keeper:done', 'Tom:failed']);
     const tom = turn2.find((c) => c.mind === 'Tom')!;
     expect(tom.error).toMatch(/model timeout/);
     expect(tom.response).not.toBeNull();
@@ -211,7 +212,7 @@ describe('M7 endpoints', () => {
     await start();
     await h.opening();
     const calls = await server.inject({ method: 'GET', url: `/api/stories/${h.storyId}/calls?limit=5` });
-    expect((calls.json() as { mind: string; status: string }[]).map((c) => `${c.mind}:${c.status}`)).toEqual(['Narrator:done']);
+    expect((calls.json() as { mind: string; status: string }[]).map((c) => `${c.mind}:${c.status}`)).toEqual(['Record keeper:done', 'Narrator:done']); // the block had no roll call: checked against the prose
 
     const marta = h.idOf('Marta');
     const patch = await server.inject({ method: 'PATCH', url: `/api/stories/${h.storyId}/minds/${marta}`, payload: { pronouns: 'she/her', state: 'Tired.' } });
