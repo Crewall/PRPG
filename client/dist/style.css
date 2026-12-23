@@ -482,6 +482,8 @@ table.vars.rel td { padding: 2px 6px; white-space: nowrap; }
 .card-presence label.inline { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
 .card-presence input[type=checkbox] { width: auto; }
 .card-presence select { width: auto; padding: 6px 8px; }
+.card-presence .where-row { flex: 1 1 100%; gap: 8px; align-items: center; }
+.card-presence .where-row input { flex: 1; min-width: 0; }
 
 /* The Present bar's title carries its help link. */
 .present-title { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }

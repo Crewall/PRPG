@@ -259,7 +259,7 @@ export async function registerMindsRoutes(server: FastifyInstance, app: App): Pr
       reply.code(400);
       return { error: 'your character is always here and awake' };
     }
-    if (place) setPlace(id, oid, place, whereabouts?.trim() ?? '');
+    if (place || whereabouts !== undefined) setPlace(id, oid, place ?? placeOf(id, oid), whereabouts?.replace(/\s+/g, ' ').trim());
     if (awareness) setAwareness(id, oid, awareness);
     if (name) app.memory.updateObject(oid, { name });
     if (ties) setTies(id, oid, ties);
@@ -284,13 +284,26 @@ export async function registerMindsRoutes(server: FastifyInstance, app: App): Pr
     const scene = story.currentSceneId ? app.stories.getScene(story.currentSceneId) : undefined;
     return { scene, loc: scene?.locationObjectId ? app.memory.getObject(scene.locationObjectId)?.name : undefined };
   };
-  /** Into or out of the current scene, telling the character and the narrator. */
-  function setPlace(storyId: string, oid: string, place: Place, where = '', why: 'added' | 'moved' = 'moved'): void {
+  const placeOf = (storyId: string, oid: string): Place =>
+    placeName(storyId).scene?.activeNpcIds.includes(oid) ? 'here' : app.sheets.get(oid)?.nearby ? 'nearby' : 'away';
+  /**
+   * Into or out of the current scene, telling the character and the narrator. `whereIn`: where they are in a few
+   * words, for someone not here; left out, it stays as it is ('' clears it).
+   */
+  function setPlace(storyId: string, oid: string, place: Place, whereIn?: string, why: 'added' | 'moved' = 'moved'): void {
     const { scene, loc } = placeName(storyId);
     if (!scene) return;
     const before = app.sheets.get(oid)!;
-    const was: Place = scene.activeNpcIds.includes(oid) ? 'here' : before.nearby ? 'nearby' : 'away';
-    if (was === place && (place === 'here' || !where || where === before.whereabouts)) return;
+    if (placeOf(storyId, oid) === place) {
+      // Same place: only where exactly may have changed (docs/10 §5.1g).
+      if (place === 'here' || whereIn === undefined || whereIn === before.whereabouts) return;
+      app.sheets.upsert(storyId, oid, { whereabouts: whereIn });
+      if (whereIn) queueForCharacter(threadDeps, storyId, oid, `Where you are now: ${whereIn}.`, null);
+      const o = app.memory.getObject(oid)!;
+      queueForNarrator(threadDeps, storyId, `Note: where #${o.handle} (${o.name}) is now, ${place === 'nearby' ? 'nearby but not in the room' : 'away from the scene'}: ${whereIn || 'not settled; you decide'} (set by the player).`, null);
+      return;
+    }
+    const where = whereIn ?? '';
     app.sheets.upsert(storyId, oid, { nearby: place === 'nearby', whereabouts: place === 'here' ? '' : where });
     const obj = app.memory.getObject(oid)!;
     const sheet = app.sheets.get(oid)!;
@@ -417,7 +430,7 @@ export async function registerMindsRoutes(server: FastifyInstance, app: App): Pr
 
   // ---- POV (advanced mode, docs/10 §10) ----
 
-  const threadDeps: ThreadDeps = { ...deps, db: app.db, agents: app.agents, threads: app.threads, verbosityOverride: () => app.settingsService.verbosityOverride() };
+  const threadDeps: ThreadDeps = { ...deps, db: app.db, agents: app.agents, threads: app.threads, verbosityOverride: () => app.settingsService.verbosityOverride(), guidelinesDefault: () => app.settingsService.guidelinesDefault() };
   const sessionFor = (storyId: string, oid: string) =>
     app.agents.listSessions(storyId).find((s) => (oid === NARRATOR_OWNER ? s.role === 'narrator' : s.role === 'character' && s.npcObjectId === oid));
 

@@ -108,6 +108,34 @@ describe('here and awareness by hand', () => {
     expect((await patch(kael, { here: false })).statusCode).toBe(400);
   });
 
+  it('where someone is, by hand: set with the move, changed or cleared later, told to them and the narrator', async () => {
+    await start();
+    const narrator = () => h.app.threads.pending(h.narratorSession()).at(-1)!.content;
+    await patch(marta(), { place: 'nearby', whereabouts: ' in the\n kitchen ' });
+    expect(h.app.sheets.get(marta())).toMatchObject({ nearby: true, whereabouts: 'in the kitchen' });
+    expect(pending(marta()).at(-1)).toBe('You are no longer in the room with the others: you are nearby (in the kitchen).');
+
+    await patch(marta(), { whereabouts: 'in the stables' });
+    expect(h.app.sheets.get(marta())).toMatchObject({ nearby: true, whereabouts: 'in the stables' });
+    expect(pending(marta()).at(-1)).toBe('Where you are now: in the stables.');
+    expect(narrator()).toBe('Note: where #marta (Marta) is now, nearby but not in the room: in the stables (set by the player).');
+
+    // Unchanged, or the same place again without a word about where: nothing happens.
+    const told = pending(marta()).length;
+    await patch(marta(), { whereabouts: 'in the stables' });
+    await patch(marta(), { place: 'nearby' });
+    expect(h.app.sheets.get(marta())!.whereabouts).toBe('in the stables');
+    await patch(marta(), { whereabouts: '' });
+    expect(h.app.sheets.get(marta())!.whereabouts).toBe('');
+    expect(narrator()).toContain('not settled; you decide');
+    expect(pending(marta())).toHaveLength(told);
+
+    // Someone in the scene has no whereabouts of their own.
+    await patch(h.idOf('Tom'), { whereabouts: 'by the fire' });
+    expect(scene().activeNpcIds).toContain(h.idOf('Tom'));
+    expect(h.app.sheets.get(h.idOf('Tom'))!.whereabouts).toBe('');
+  });
+
   it('awareness by hand: told to them and to the narrator, and shown in the view', async () => {
     await start();
     await patch(marta(), { awareness: 'unconscious' });

@@ -100,7 +100,7 @@ export function createApp(config: Config, opts: { driverFactory?: DriverFactory;
   const contexts = createContextBuilder({ stories, summaries, memory, npcProfiles, verbosityOverride: () => settingsService.verbosityOverride() });
   const pipeline = new TurnPipeline({
     stories, agents, threadLog, jobs, memory, summaries, snapshots, branches, npcProfiles, registry, contexts, events, rng: opts.rng,
-    db, sheets, variables, thoughts, names, ties, met, threads, verbosityOverride: () => settingsService.verbosityOverride(),
+    db, sheets, variables, thoughts, names, ties, met, threads, verbosityOverride: () => settingsService.verbosityOverride(), guidelinesDefault: () => settingsService.guidelinesDefault(),
   });
 
   // Job worker + handlers (post-turn scribes; player path never awaits these).
@@ -112,7 +112,7 @@ export function createApp(config: Config, opts: { driverFactory?: DriverFactory;
   worker.register('archive_faded', createArchiveFadedHandler(handlerDeps));
   worker.register('npc_dossier', createNpcDossierHandler(handlerDeps));
   worker.register('npc_seed', createNpcSeedHandler(handlerDeps));
-  const mindsJobDeps = { ...handlerDeps, sheets, variables, thoughts, names, ties, met, threads, verbosityOverride: () => settingsService.verbosityOverride() };
+  const mindsJobDeps = { ...handlerDeps, sheets, variables, thoughts, names, ties, met, threads, verbosityOverride: () => settingsService.verbosityOverride(), guidelinesDefault: () => settingsService.guidelinesDefault() };
   worker.register('minds_seed', createMindsSeedHandler(mindsJobDeps));
   worker.register('minds_nature', createMindsNatureHandler(mindsJobDeps));
   worker.register('minds_compact', createMindsCompactHandler(mindsJobDeps));

@@ -105,7 +105,7 @@
     "id": "presence",
     "group": "Characters",
     "title": "Here, nearby, away, asleep",
-    "body": "Everyone has a place: here (in the scene with you), nearby (out of the room, but within earshot or a step away) or away. Every round the narrator calls the roll: where everyone is when its text ends and whether they are awake, asleep or unconscious; it counts from that round on. When you go somewhere else, only those who come along are here. Someone nearby may overhear, and answers when you call their name; someone away isn't asked at all. Characters can walk out or go to sleep by themselves. Someone asleep or unconscious perceives nothing: they hear nothing, get no news of the round and are never called to act or talk. When they wake, they slept through what was said and only notice what is around them as they come to. If the narrator forgets part of the roll, a light model reads the text and fills it in. You can also set the place and Awake / Asleep / Unconscious on a character's card. Everyone present can see who is asleep (💤) or out cold (😵); who is nearby shows in advanced mode only.",
+    "body": "Everyone has a place: here (in the scene with you), nearby (out of the room, but within earshot or a step away) or away. Every round the narrator calls the roll: where everyone is when its text ends and whether they are awake, asleep or unconscious; it counts from that round on. When you go somewhere else, only those who come along are here. Someone nearby may overhear, and answers when you call their name; someone away isn't asked at all. Characters can walk out or go to sleep by themselves. Someone asleep or unconscious perceives nothing: they hear nothing, get no news of the round and are never called to act or talk. When they wake, they slept through what was said and only notice what is around them as they come to. If the narrator forgets part of the roll, a light model reads the text and fills it in. You can also set the place and Awake / Asleep / Unconscious on a character's card, and for someone nearby or away, where they are in a few words (\"in the stables\"); they and the narrator are told. Everyone present can see who is asleep (💤) or out cold (😵); who is nearby shows in advanced mode only.",
     "example": "💤 Marta — the narrator: \"Marta's head sinks onto her arms.\""
   },
   {
@@ -230,6 +230,20 @@
     "group": "Story setup",
     "title": "Premise, tone, verbosity",
     "body": "The premise is the story's starting point (🎲 rolls one). Tone and verbosity in Story options shape the narrator's prose; verbosity runs from terse to expansive."
+  },
+  {
+    "id": "style-rules",
+    "group": "Story setup",
+    "title": "Style and rules for the narrator",
+    "body": "Free text telling the narrator how to write and what rules to keep: person and tense, humour, what to avoid, how the world works, how fast time may pass. The default is in Settings → Storyteller style, and every story follows it, also when you change it later. In Story options you can give a story its own text instead (it starts as a copy of the default), or go back to the default; you can also set it when creating a story. It counts from the next round on and wins over tone and the narrator's usual habits. Only the narrator reads it: the characters don't, so in dialogue mode, where a character speaks to you directly, it doesn't apply.",
+    "example": "Third person, past tense. Dry humour, no purple prose. Magic always has a price. Never skip time without asking me."
+  },
+  {
+    "id": "secret-notes",
+    "group": "Story setup",
+    "title": "Secret notes for the narrator",
+    "body": "Plans, twists and hidden truths of this story, for the narrator's eyes only: who is lying, what is really in the cellar, what happens on the third night. No character reads them, so nobody can give them away by accident; the narrator uses them to steer and reveals them when the story gets there. Write them in ⚙ Story → Secret notes, or when creating the story. Changes count from the next round on. How to write and what rules to keep belong in Style and rules instead.",
+    "example": "Tom is the informant. He breaks if someone mentions his sister."
   },
   {
     "id": "compaction",
