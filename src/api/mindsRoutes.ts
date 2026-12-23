@@ -417,7 +417,7 @@ export async function registerMindsRoutes(server: FastifyInstance, app: App): Pr
 
   // ---- POV (advanced mode, docs/10 §10) ----
 
-  const threadDeps: ThreadDeps = { ...deps, db: app.db, agents: app.agents, threads: app.threads, verbosityOverride: () => app.settingsService.verbosityOverride() };
+  const threadDeps: ThreadDeps = { ...deps, db: app.db, agents: app.agents, threads: app.threads, verbosityOverride: () => app.settingsService.verbosityOverride(), guidelinesDefault: () => app.settingsService.guidelinesDefault() };
   const sessionFor = (storyId: string, oid: string) =>
     app.agents.listSessions(storyId).find((s) => (oid === NARRATOR_OWNER ? s.role === 'narrator' : s.role === 'character' && s.npcObjectId === oid));
 

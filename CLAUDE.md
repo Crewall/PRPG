@@ -63,7 +63,8 @@ is right.
     §5.1g–5.3); thoughts reviewed every round, agenda of 4 (doc 11 §5.12); world variables stated every round (§4.10);
   - every round kept: snapshots of all rounds, a record of every value (📈 History, `src/minds/history.ts`), and 🌿
     branching into a separate copy (`src/db/stores/branchStore.ts`; doc 10 §10d–10e);
-  - 351 passing tests.
+  - style and rules for the narrator: a default in Settings, a story's own text over it (`guidelines`; doc 10 §8.5);
+  - 357 passing tests.
 - **Designed, not built:** graphs of the round record, converting legacy stories, the interviewer for Minds, automatic
   dialogue mode, referee + dice for special cases (doc 10 §14).
 

@@ -80,6 +80,8 @@ export interface PipelineDeps {
   met: MetStore;
   threads: ThreadStore;
   verbosityOverride?: () => Record<string, string>;
+  /** The default style and rules for the narrator (Settings; docs/10 §8.5). */
+  guidelinesDefault?: () => string;
 }
 
 export interface RunOptions {
@@ -350,6 +352,7 @@ export class TurnPipeline {
       db: d.db, stories: d.stories, memory: d.memory, sheets: d.sheets, variables: d.variables, thoughts: d.thoughts, names: d.names, ties: d.ties, met: d.met,
       agents: d.agents, threads: d.threads, registry: d.registry, threadLog: d.threadLog, jobs: d.jobs, events: d.events,
       verbosityOverride: d.verbosityOverride,
+      guidelinesDefault: d.guidelinesDefault,
       rng: d.rng,
     };
   }

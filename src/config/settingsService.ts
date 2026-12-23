@@ -85,6 +85,8 @@ export const RuntimeSettings = z.object({
   // and the default narrator tone for new stories. Empty = built-in defaults.
   verbosity: z.record(z.string(), z.string()).default({}),
   tone: z.string().default(''),
+  // The default style and rules for the narrator (docs/10 §8.5): every story follows it unless it has its own.
+  guidelines: z.string().default(''),
   // Throughput tuning: background job concurrency and model reply timeout.
   performance: Performance,
 });
@@ -214,8 +216,8 @@ function buildTiers(bindings: Partial<Record<RoleName, Binding>>, fallback: Bind
   return { tiers, roleTiers };
 }
 
-function emptyRest(): Pick<RuntimeSettings, 'prompts' | 'seeds' | 'verbosity' | 'tone'> {
-  return { prompts: {}, seeds: '', verbosity: {}, tone: '' };
+function emptyRest(): Pick<RuntimeSettings, 'prompts' | 'seeds' | 'verbosity' | 'tone' | 'guidelines'> {
+  return { prompts: {}, seeds: '', verbosity: {}, tone: '', guidelines: '' };
 }
 
 /** First boot: convert config.json into the v2 shape. */
@@ -287,6 +289,7 @@ export function migrateLegacy(old: LegacyRuntimeSettings): RuntimeSettings {
     seeds: old.seeds,
     verbosity: old.verbosity,
     tone: old.tone,
+    guidelines: '',
     performance: old.performance,
   };
 }
@@ -406,6 +409,7 @@ export interface SettingsUpdate {
   seeds?: string;
   verbosity?: Record<string, string>;
   tone?: string;
+  guidelines?: string;
   performance?: Partial<RuntimeSettings['performance']>;
 }
 
@@ -420,6 +424,8 @@ export interface SettingsService {
   verbosityOverride(): Record<string, string>;
   /** Default narrator tone for new stories, or undefined to use the built-in default. */
   toneDefault(): string | undefined;
+  /** The default style and rules for the narrator ('' = none; docs/10 §8.5). */
+  guidelinesDefault(): string;
   /** Throughput tuning: job concurrency + request timeout. */
   performance(): RuntimeSettings['performance'];
   /** A saved connection (with its key) — for server-side calls like key tests. Never send to clients. */
@@ -478,6 +484,7 @@ export function createSettingsService(store: SettingsStore, base: Config): Setti
     seedsOverride: () => (settings.seeds && settings.seeds.trim() ? settings.seeds : undefined),
     verbosityOverride: () => settings.verbosity ?? {},
     toneDefault: () => (settings.tone && settings.tone.trim() ? settings.tone.trim() : undefined),
+    guidelinesDefault: () => settings.guidelines.trim(),
     performance: () => settings.performance,
     connection: (cid) => settings.connections.find((c) => c.id === cid),
     onChange: (l) => listeners.push(l),
@@ -509,6 +516,7 @@ export function createSettingsService(store: SettingsStore, base: Config): Setti
         seeds: patch.seeds ?? settings.seeds,
         verbosity: patch.verbosity ?? settings.verbosity,
         tone: patch.tone ?? settings.tone,
+        guidelines: patch.guidelines ?? settings.guidelines,
         performance: { ...settings.performance, ...(patch.performance ?? {}) },
       });
       // Validate + compile eagerly so an invalid change is rejected before persisting.

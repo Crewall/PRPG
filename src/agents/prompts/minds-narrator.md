@@ -34,7 +34,7 @@ one living scene of them.
 Never repeat yourself: no reused imagery, phrasing or paragraph structure from earlier rounds. Every round moves
 the story with new information.
 
-## The premise
+{{guidelines}}## The premise
 {{premise}}
 
 ## The scenario's variables (you see all of them, including hidden ones)

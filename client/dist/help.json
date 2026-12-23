@@ -232,6 +232,13 @@
     "body": "The premise is the story's starting point (🎲 rolls one). Tone and verbosity in Story options shape the narrator's prose; verbosity runs from terse to expansive."
   },
   {
+    "id": "style-rules",
+    "group": "Story setup",
+    "title": "Style and rules for the narrator",
+    "body": "Free text telling the narrator how to write and what rules to keep: person and tense, humour, what to avoid, how the world works, how fast time may pass. The default is in Settings → Storyteller style, and every story follows it, also when you change it later. In Story options you can give a story its own text instead (it starts as a copy of the default), or go back to the default; you can also set it when creating a story. It counts from the next round on and wins over tone and the narrator's usual habits. Only the narrator reads it: the characters don't, so in dialogue mode, where a character speaks to you directly, it doesn't apply.",
+    "example": "Third person, past tense. Dry humour, no purple prose. Magic always has a price. Never skip time without asking me."
+  },
+  {
     "id": "compaction",
     "group": "Story setup",
     "title": "Long stories (compaction)",

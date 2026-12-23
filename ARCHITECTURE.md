@@ -266,7 +266,8 @@ and `compacted` for Minds threads.
   switch and `reasoning_effort`; OpenRouter gets `session_id` per agent thread (sticky routing for cache hits),
   the `reasoning` object, and `json_schema` + `provider.require_parameters` for structured outputs. Usage (cache
   read/write, reasoning tokens, cost) is normalized and logged per call.
-- Per-story switches live in `StorySettings` (`src/domain.ts`): premise, genre, tone, verbosity, player
+- Per-story switches live in `StorySettings` (`src/domain.ts`): premise, genre, tone, verbosity, style and rules
+  for the narrator (`guidelines`; null = the default in Settings, doc 10 §8.5), player
   character, budgets, summary-driven context, NPC Story Mode, adjudicator, salience, debug.
 
 ## 6. Background jobs
@@ -312,7 +313,7 @@ the call waits), `thread.activity` (live agent status bar).
 
 ```bash
 npm install
-npm test            # Vitest, 351 tests, deterministic — fake and replay LLM drivers, no network
+npm test            # Vitest, 357 tests, deterministic — fake and replay LLM drivers, no network
 npm run typecheck   # tsc --noEmit
 npm start           # http://127.0.0.1:7777 (needs config.json)
 npm run smoke       # live check against each configured provider (needs real keys)

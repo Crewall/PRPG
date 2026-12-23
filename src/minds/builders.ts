@@ -36,6 +36,8 @@ export interface ThreadDeps extends MindsDeps {
   threads: ThreadStore;
   /** Editable reply-length strings per verbosity step (Settings → style). */
   verbosityOverride?: () => Record<string, string>;
+  /** The default style and rules for the narrator (Settings; docs/10 §8.5). */
+  guidelinesDefault?: () => string;
 }
 
 /** What a character can see around it right now (the "Here:" block; docs/11 §2.4). */
@@ -471,6 +473,17 @@ const NAMES_RULE = `
   name said aloud is learned by everyone who heard it. Record any other learning (a letter, an introduction you
   narrate) in "names". Give every newcomer a "knownAs" (what strangers call them) and say whom they already know.`;
 
+/** The story's style and rules (docs/10 §8.5): its own text, or the default from Settings when it has none. */
+export function storyGuidelines(deps: ThreadDeps, storyId: string): string {
+  return (deps.stories.getStory(storyId)?.settings.guidelines ?? deps.guidelinesDefault?.() ?? '').trim();
+}
+
+const guidelinesSection = (text: string): string => `## Style and rules of this story
+The player set these. Follow them every round. Where they differ from the tone or from the advice on style and
+storytelling in these instructions, they win. They never change the format of the round block.
+
+${text}`;
+
 /** The narrator's frozen system prompt: rules, style, block contract, premise, every variable with its rules, secret notes. */
 export function narratorSystemPrompt(deps: ThreadDeps, storyId: string): string {
   const story = deps.stories.getStory(storyId);
@@ -480,18 +493,23 @@ export function narratorSystemPrompt(deps: ThreadDeps, storyId: string): string 
   const override = deps.verbosityOverride?.() ?? {};
   const verbosity = override[String(s.verbosity)]?.trim() || VERBOSITY_STYLE[s.verbosity] || VERBOSITY_STYLE[3];
   const lines = narratorVariableLines(deps.variables.listDefs(storyId));
-  return renderPrompt('minds-narrator', {
+  const guidelines = storyGuidelines(deps, storyId);
+  const section = guidelines ? guidelinesSection(guidelines) : '';
+  const prompt = renderPrompt('minds-narrator', {
     playerName: playerObj?.name ?? 'the player character',
     playerHandle: h(playerObj?.handle ?? (player ? deps.memory.ensureHandle(player.objectId) : 'player')),
     genre: s.genre,
     tone: s.tone,
     verbosity,
+    guidelines: section ? `${section}\n\n` : '',
     premise: s.premise.trim() || '(none given)',
     variables: lines.length ? lines.join('\n') : '(none defined for this story)',
     secretNotes: s.minds.narratorNotes.trim() || '(none)',
     namesRule: namesOn(deps, storyId) ? NAMES_RULE : '',
     briefMaxWords: String(s.minds.briefMaxWords),
   });
+  // A narrator prompt customised in Settings before {{guidelines}} existed has no place for them.
+  return section && !prompt.includes(section) ? `${prompt.trimEnd()}\n\n${section}` : prompt;
 }
 
 function sheetBlock(deps: ThreadDeps, storyId: string, defs: VariableDef[], holder: HolderInfo, full: boolean, others: string[] = []): string[] {
@@ -670,7 +688,7 @@ export function buildNarratorCall(deps: ThreadDeps, input: NarratorCallInput): P
   }
   // Last, where it weighs most: older rounds in this thread may show another way of telling it (docs/10 §5.2).
   parts.push(
-    `Write one scene for the player${acting.length > 1 ? ', not a paragraph per character: people answer, interrupt and react to each other, and each gets only the room this moment gives them' : ''}. What the characters bring is your material; shape it. Then the \`\`\`round block, with every line of dialogue of the prose in "said".`,
+    `Write one scene for the player${acting.length > 1 ? ', not a paragraph per character: people answer, interrupt and react to each other, and each gets only the room this moment gives them' : ''}. What the characters bring is your material; shape it.${storyGuidelines(deps, storyId) ? ' Keep to the style and rules of this story (in your instructions), even where earlier rounds did not.' : ''} Then the \`\`\`round block, with every line of dialogue of the prose in "said".`,
   );
   const roundMessage = parts.join('\n\n');
   return {

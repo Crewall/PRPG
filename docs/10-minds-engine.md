@@ -1,6 +1,6 @@
 # 10 — Minds engine: one narrator, character minds, per-character briefs
 
-**Status: M1–M8 are built: the Minds engine is the engine for new stories (dialogue mode, thread compaction, the public profile, names that are learned, the narrator's hand-over and ties, relation variables, thoughts with kinds and importance that fade, places and things reused by #handle (§5.1d), event order (§6), focus tiers (§5.1e), who is here and who can perceive (§5.1f), the roll call every round with here / nearby / away (§5.1g), reasons to act and passing (§5.1h), one scene shaped from what everyone brings (§5.2b), the record check (§5.3), the record of every round (§10d), branching (§10e), Revert and edits that reach the minds (§10a), review each reply before it is applied (§10c), the director that works out who is spoken to, the full UI); the classic engine and NPC story mode are retired (they run existing stories only) and get deleted in M9, when the owner says so.** Companion docs:
+**Status: M1–M8 are built: the Minds engine is the engine for new stories (dialogue mode, thread compaction, the public profile, names that are learned, the narrator's hand-over and ties, relation variables, thoughts with kinds and importance that fade, places and things reused by #handle (§5.1d), event order (§6), focus tiers (§5.1e), who is here and who can perceive (§5.1f), the roll call every round with here / nearby / away (§5.1g), reasons to act and passing (§5.1h), one scene shaped from what everyone brings (§5.2b), the record check (§5.3), the record of every round (§10d), branching (§10e), the story's style and rules (§8.5), Revert and edits that reach the minds (§10a), review each reply before it is applied (§10c), the director that works out who is spoken to, the full UI); the classic engine and NPC story mode are retired (they run existing stories only) and get deleted in M9, when the owner says so.** Companion docs:
 [11 — character sheets](11-character-sheets.md) (description, state, variables, thoughts) and
 [12 — models and providers](12-models-and-providers.md) (tiers, DeepSeek, caching).
 
@@ -503,7 +503,7 @@ since the last compaction never need repeating; the recap restates the full pinn
 
 | Part | Content |
 |---|---|
-| System (frozen) | Narrator rules, prose style (genre, tone, verbosity), the round-block contract (§9.3), the premise, scenario variable definitions with their rules, the narrator's secret setup notes. |
+| System (frozen) | Narrator rules, prose style (genre, tone, verbosity), the story's style and rules (§8.5), the round-block contract (§9.3), the premise, scenario variable definitions with their rules, the narrator's secret setup notes. |
 | Recap (after compaction) | "The story so far" + the roster (handles, one line each). |
 | Round message | ① the player's declaration (say / do / OOC) and the player character's sheet; ② each present character's **full sheet** (description, appearance, state, all variables including hidden ones) + its declaration (say, intent, proposed state); ③ *(later, special cases)* referee outcomes (band guidance + complication; no numbers); ④ the clock; ⑤ the narrator's evoked notes and the tags currently in use; ⑥ the ask. |
 | Reply | Prose + round block, as received. |
@@ -550,6 +550,23 @@ triggered it, so rewind undoes it (§12).
   the recap is still the one folded in; a job whose turn was rewound does nothing. A failing compactor leaves the
   thread as it was (the job retries, then fails).
 - **Thresholds** are in Story options → Minds engine.
+
+### 8.5 The story's style and rules (settled with the owner)
+
+Free text for the narrator: how to write, and rules it must keep.
+
+- **One default in Settings** (Storyteller style; `guidelines` in the runtime settings, empty out of the box). Every
+  Minds story follows it, also when it changes later.
+- **A story's own text** instead (`stories.settings.guidelines`): `null` follows the default, a text (an empty one
+  too) replaces it. Story options switches between the two; its own text starts as a copy of the default. It can also
+  be set when creating the story, so the opening round follows it.
+- **In the narrator's system prompt** as its own section (`{{guidelines}}`), stated to win over tone and the prompt's own
+  advice on style and storytelling, never over the round block's format. A customised narrator prompt without the
+  placeholder gets it at the end. The round message's last lines remind the narrator of it when there is one: a long
+  thread of earlier prose otherwise pulls harder than an instruction that changed.
+- A change counts from the next round on and costs that thread one cache miss.
+- **The narrator only.** Characters don't read it (it may hold things they shouldn't know), so it doesn't shape the
+  lines of dialogue mode, which come straight from the character.
 
 ## 9. Output contracts
 
@@ -817,7 +834,7 @@ each, grouped:
 | Characters | Dialogue mode (enter, exit, what bystanders notice) · the cast bar · forcing a character to act |
 | Sheets | Description vs appearance · state · variables (types, visibility, who may change them) · thoughts and tags |
 | Modes | Advanced mode · the POV filter · prompt viewer |
-| Story setup | Scenario variables and templates · the player character · premise, tone, verbosity |
+| Story setup | Scenario variables and templates · the player character · premise, tone, verbosity · style and rules |
 | Settings | Providers (DeepSeek, OpenRouter) · tiers and roles · free-model request limits · cache stats |
 
 Rules:

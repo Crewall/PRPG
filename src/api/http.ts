@@ -900,14 +900,15 @@ export async function registerHttpRoutes(server: FastifyInstance, app: App): Pro
       tone: svc.toneDefault() ?? DEFAULT_TONE,
       toneDefault: DEFAULT_TONE,
       toneOverridden: !!svc.toneDefault(),
+      guidelines: svc.guidelinesDefault(),
     };
   });
 
   server.put('/api/settings/style', async (req) => {
     const body = z
-      .object({ verbosity: z.record(z.string(), z.string()).optional(), tone: z.string().optional() })
+      .object({ verbosity: z.record(z.string(), z.string()).optional(), tone: z.string().optional(), guidelines: z.string().optional() })
       .parse(req.body ?? {});
-    const patch: { verbosity?: Record<string, string>; tone?: string } = {};
+    const patch: { verbosity?: Record<string, string>; tone?: string; guidelines?: string } = {};
     if (body.verbosity) {
       // Store only the steps that actually differ from the built-in default.
       patch.verbosity = Object.fromEntries(
@@ -915,6 +916,7 @@ export async function registerHttpRoutes(server: FastifyInstance, app: App): Pro
       );
     }
     if (body.tone !== undefined) patch.tone = body.tone.trim() === DEFAULT_TONE ? '' : body.tone.trim();
+    if (body.guidelines !== undefined) patch.guidelines = body.guidelines.trim();
     svc.update(patch);
     return { ok: true };
   });

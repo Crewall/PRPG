@@ -24,6 +24,9 @@ export const StorySettings = z.object({
   premise: z.string().default(''),
   genre: z.string().default('freeform'),
   tone: z.string().default(DEFAULT_TONE),
+  // The story's style and rules for the narrator (docs/10 §8.5). null = follow the default in Settings, also when
+  // that changes later; a text (empty included) is this story's own.
+  guidelines: z.string().nullable().default(null),
   // Storyteller reply length, 1 (terse) … 5 (expansive). Storyteller only —
   // scribes/NPCs are unaffected.
   verbosity: z.number().int().min(1).max(5).default(3),
