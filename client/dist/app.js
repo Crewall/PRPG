@@ -57,6 +57,7 @@ function topbar(...right) {
   );
 }
 
+const SECRETS_PLACEHOLDER = 'e.g.\nTom is the informant. He breaks if someone mentions his sister.\nThe ledger is a forgery; nobody knows yet.\nThe flood comes on the third night.';
 const GUIDE_PLACEHOLDER = 'e.g.\nShort sentences, dry humour, no purple prose.\nThird person, past tense.\nMagic always has a price.\nNever skip time without asking.';
 
 // ---------------- Home ----------------
@@ -82,6 +83,7 @@ async function renderHome() {
   const guideIn = h('textarea', { rows: '5', placeholder: GUIDE_PLACEHOLDER });
   let guideDefault = '';
   api.get('/api/settings/style').then((d) => { guideDefault = d.guidelines || ''; if (!guideIn.value) guideIn.value = guideDefault; }).catch(() => {});
+  const secretsIn = h('textarea', { rows: '4', placeholder: SECRETS_PLACEHOLDER });
   const createBtn = h('button', { class: 'primary' }, 'Create & play');
 
   // Premise randomizer: the engine rolls N (1–12) atomic seed elements and a
@@ -114,7 +116,7 @@ async function renderHome() {
   createBtn.addEventListener('click', async () => {
     createBtn.disabled = true; createBtn.textContent = 'Creating…';
     try {
-      const story = await api.post('/api/stories', { title: titleIn.value || 'Untitled Story', seed: seedIn.value, settings: { genre: genreIn.value || 'freeform', ...(guideIn.value.trim() !== guideDefault ? { guidelines: guideIn.value.trim() } : {}) } });
+      const story = await api.post('/api/stories', { title: titleIn.value || 'Untitled Story', seed: seedIn.value, settings: { genre: genreIn.value || 'freeform', ...(guideIn.value.trim() !== guideDefault ? { guidelines: guideIn.value.trim() } : {}), ...(secretsIn.value.trim() ? { minds: { narratorNotes: secretsIn.value.trim() } } : {}) } });
       location.hash = `/play/${story.id}`;
     } catch (e) { alert('Create failed: ' + e.message); createBtn.disabled = false; createBtn.textContent = 'Create & play'; }
   });
@@ -129,6 +131,7 @@ async function renderHome() {
         h('label', {}, 'Title'), titleIn, h('label', {}, 'Genre'), genreIn, h('label', {}, 'Premise seed'), seedIn,
         h('details', { style: 'margin-top:10px' }, h('summary', { class: 'sub' }, 'Style and rules for the narrator ', helpLink('style-rules')), guideIn,
           h('div', { class: 'sub' }, 'Starts as the default from Settings. Change it here for this story only.')),
+        h('details', { style: 'margin-top:10px' }, h('summary', { class: 'sub' }, 'Secret notes for the narrator ', helpLink('secret-notes')), secretsIn),
         h('div', { class: 'row', style: 'margin-top:14px; gap:10px; flex-wrap:wrap' }, createBtn, randomBtn, h('span', { class: 'sub' }, 'seeds'), seedCount),
         seedNote,
       ),
@@ -356,12 +359,13 @@ async function renderPlay(storyId) {
       paintGuide();
     });
     // Saved while typing: Back on Android can close the dialog without the field ever losing focus.
-    let guideTimer = null;
-    guideIn.addEventListener('input', () => {
-      clearTimeout(guideTimer);
-      guideTimer = setTimeout(() => { guideTimer = null; saveGuide(guideIn.value.trim()); }, 600);
-    });
-    guideIn.addEventListener('change', () => { if (guideTimer) { clearTimeout(guideTimer); guideTimer = null; saveGuide(guideIn.value.trim()); } });
+    const autosave = (field, save) => {
+      let timer = null;
+      const run = () => { clearTimeout(timer); timer = null; save(field.value.trim()); };
+      field.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 600); });
+      field.addEventListener('change', () => { if (timer) run(); });
+    };
+    autosave(guideIn, saveGuide);
     paintGuide();
     if (s.engine === 'minds') api.get('/api/settings/style').then((d) => { guideDefault = d.guidelines || ''; if (guideIn.readOnly) paintGuide(); }).catch(() => {});
 
@@ -422,6 +426,17 @@ async function renderPlay(storyId) {
       });
       return h('label', { class: 'opt-row', title: hint }, inp, h('span', {}, label));
     };
+    // Secret notes (docs/10 §8.6): plans and twists only the narrator reads. Closed at first: they are spoilers.
+    const secretsIn = h('textarea', { rows: '6', placeholder: SECRETS_PLACEHOLDER }, mset.narratorNotes || '');
+    const secretsStatus = h('span', { class: 'sub' });
+    autosave(secretsIn, async (value) => {
+      mset.narratorNotes = value;
+      secretsStatus.className = 'sub'; secretsStatus.textContent = 'saving…';
+      try { await patchSettings({ minds: { ...mset } }); secretsStatus.className = 'sub ok'; secretsStatus.textContent = '✓ from the next round on'; }
+      catch (e) { secretsStatus.className = 'sub err'; secretsStatus.textContent = '✗ ' + e.message; }
+    });
+    const secretsBlock = h('details', { class: 'opt-block' },
+      h('summary', { class: 'sub' }, `Secret notes for the narrator${mset.narratorNotes ? ' (written)' : ''} `, helpLink('secret-notes')), secretsIn, secretsStatus);
     const mindsBlock = h('details', { ...(s.engine === 'minds' ? { open: true } : {}) },
       h('summary', { class: 'sub' }, 'Minds engine'),
       h('div', { class: 'row', style: 'gap:8px; flex-wrap:wrap; margin:6px 0' },
@@ -493,6 +508,7 @@ async function renderPlay(storyId) {
         h('div', { class: 'opt-block' }, h('div', { class: 'sub' }, 'Storyteller verbosity'), vSlider, vLabel),
         h('div', { class: 'opt-block' }, h('div', { class: 'sub' }, 'Narrator tone'), h('div', { class: 'row', style: 'gap:8px' }, toneIn, toneStatus)),
         isMinds ? h('div', { class: 'opt-block' }, h('div', { class: 'sub' }, 'Style and rules for the narrator ', helpLink('style-rules')), guideSel, guideIn, guideStatus) : null,
+        isMinds ? secretsBlock : null,
         // The legacy engines' own options; a Minds story has its own section instead.
         ...(isMinds ? [mindsBlock] : [
           toggle('Adjudicator (dice-decided outcomes)', 'Uncertain, consequential actions are judged by an impartial AI referee and decided by a hidden dice roll. Off = the storyteller decides everything itself.',

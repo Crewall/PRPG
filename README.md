@@ -76,7 +76,7 @@ supplies. It runs as a local web server, light enough for **Android via Termux**
   bring is shaped into one scene; everyone remembers what the text says. They review their goals and thoughts each
   round. World variables are stated every round. Every round is kept: 📈 History shows each value round by round, and
   🌿 under a reply branches the story into a separate copy from there. Style and rules for the narrator have a default
-  in Settings, and each story can have its own.
+  in Settings, and each story can have its own, plus secret notes only the narrator reads.
 
 ## Running it
 

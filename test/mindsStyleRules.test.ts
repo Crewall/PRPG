@@ -83,6 +83,18 @@ describe('style and rules', () => {
     expect(others.some((x) => x.includes('The butler did it.'))).toBe(false);
   });
 
+  it('secret notes: set when creating a story or later, read by the narrator only', async () => {
+    const made = (await server.inject({ method: 'POST', url: '/api/stories', payload: { title: 'C', settings: { minds: { narratorNotes: 'The ledger is forged.' } } } })).json();
+    expect(made.settings.minds).toMatchObject({ narratorNotes: 'The ledger is forged.', nameKnowledge: true });
+    const { settings } = h.app.stories.getStory(h.storyId)!;
+    await server.inject({ method: 'PATCH', url: `/api/stories/${h.storyId}`, payload: { settings: { minds: { ...settings.minds, narratorNotes: 'Tom is the informant.' } } } });
+    h.seen.length = 0;
+    expect((await play()).system).toContain('Tom is the informant.');
+    const others = h.seen.filter((s) => s.agent !== 'narrator');
+    expect(others.length).toBeGreaterThan(0);
+    expect(others.some((s) => JSON.stringify(s.req).includes('Tom is the informant.'))).toBe(false);
+  });
+
   it('the default is saved without touching verbosity or tone, and a new story can bring its own text', async () => {
     await server.inject({ method: 'PUT', url: '/api/settings/style', payload: { tone: 'grim' } });
     await setDefault('  Dry humour.  ');

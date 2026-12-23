@@ -70,13 +70,23 @@ export async function openCharacterCard(ctx, objectId, { present = true } = {}) 
   const out = !c.isPlayer && c.awareness && c.awareness !== 'awake';
   // Nearby is told apart from away in advanced mode only: you may not know who is behind the door.
   const place = present ? 'here' : c.nearby ? 'nearby' : 'away';
-  const setPresence = async (body) => { try { await api.patch(`/api/stories/${ctx.storyId}/minds/${c.objectId}`, body); m.close(); ctx.refresh(); } catch (e) { alert(e.message); } };
+  const setPresence = async (body) => {
+    try { await api.patch(`/api/stories/${ctx.storyId}/minds/${c.objectId}`, body); } catch (e) { alert(e.message); return; }
+    m.close(); ctx.refresh();
+    // Out of the scene now: the card comes back, so where they went can be filled in.
+    if (body.place && body.place !== 'here') openCharacterCard(ctx, c.objectId, { present: false });
+  };
+  // Where exactly, for someone not here (docs/10 §5.1g). What is set shows in advanced mode only, like "nearby".
+  const whereIn = h('input', { value: c.whereabouts || '', maxlength: '80', placeholder: adv ? 'Where? e.g. in the stables' : 'Where? (shown in advanced mode)', 'aria-label': 'Where they are', ...(ctx.busy() ? { disabled: true } : {}) });
+  const saveWhere = () => { const v = whereIn.value.trim(); if (v !== (c.whereabouts || '')) setPresence({ whereabouts: v }); };
+  whereIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveWhere(); } });
   const presenceRow = c.isPlayer ? null : h('div', { class: 'row card-presence' },
     h('select', { title: 'In this scene, nearby (out of the room, may overhear) or away. The narrator and they are told.', ...(ctx.busy() ? { disabled: true } : {}), onchange: (e) => setPresence({ place: e.target.value }) },
       ...[['here', '📍 Here'], ['nearby', '🚪 Nearby'], ['away', '🚶 Away']].map(([v, l]) => h('option', { value: v, ...(place === v ? { selected: true } : {}) }, l))),
     h('select', { title: 'Asleep or unconscious: they perceive nothing and can\'t act until woken', ...(ctx.busy() ? { disabled: true } : {}), onchange: (e) => setPresence({ awareness: e.target.value }) },
       ...[['awake', 'Awake'], ['asleep', '💤 Asleep'], ['unconscious', '😵 Unconscious']].map(([v, l]) => h('option', { value: v, ...((c.awareness || 'awake') === v ? { selected: true } : {}) }, l))),
-    helpLink('presence'));
+    helpLink('presence'),
+    present ? null : h('div', { class: 'row where-row' }, whereIn, h('button', { class: 'small', title: 'They and the narrator are told', ...(ctx.busy() ? { disabled: true } : {}), onclick: saveWhere }, 'Set')));
   const m = modal(`${c.isPlayer ? '🎭 ' : ''}${c.name}${c.pronouns ? ` (${c.pronouns})` : ''}`,
     h('div', { class: 'card-sub' }, `#${c.handle}${c.isPlayer ? ' · your character' : present ? ' · here with you' : `${c.nearby ? ' · nearby' : ' · not here'}${c.whereabouts ? ` (${c.whereabouts})` : ''}`}${out ? ` · ${c.awareness}` : ''}${unknown ? (adv ? ` · you don't know this name (to you: ${c.knownAs || 'someone'})` : ' · name unknown to you') : ''}${adv && !c.isPlayer ? (c.seeded ? ' · seeded' : ' · not seeded yet') : ''}`),
     c.appearance ? h('p', {}, c.appearance) : h('p', { class: 'sub' }, '(no appearance yet)'),

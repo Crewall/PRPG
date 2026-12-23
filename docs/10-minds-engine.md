@@ -312,8 +312,9 @@ often rounds late.
   narrator's message lists who is nearby and where, and who is elsewhere.
 - **Everyone is told** when their place changed ("You are no longer with the others (in the stables)."; "You have
   come in: you are with the others now").
-- **By hand:** the card has Here / Nearby / Away. Nearby and whereabouts show in advanced mode only: the player may
-  not know who is behind the door.
+- **By hand:** the card has Here / Nearby / Away and, for someone not here, where in a few words (`PATCH …/minds/:oid`
+  with `place` and/or `whereabouts`; the character and the narrator are told; an empty one leaves it to the narrator).
+  Nearby and whereabouts show in advanced mode only: the player may not know who is behind the door.
 
 ### 5.1h A reason to act, and passing (settled with the owner)
 
@@ -567,6 +568,12 @@ Free text for the narrator: how to write, and rules it must keep.
 - A change counts from the next round on and costs that thread one cache miss.
 - **The narrator only.** Characters don't read it (it may hold things they shouldn't know), so it doesn't shape the
   lines of dialogue mode, which come straight from the character.
+
+### 8.6 Secret notes
+
+`minds.narratorNotes`, per story: plans, twists and hidden truths, in the narrator's system prompt only ("only you know
+these"). Written in Story options or when creating the story; a change counts from the next round on. They are apart
+from the notes the narrator writes itself (§9.3 `notes`).
 
 ## 9. Output contracts
 
@@ -834,7 +841,7 @@ each, grouped:
 | Characters | Dialogue mode (enter, exit, what bystanders notice) · the cast bar · forcing a character to act |
 | Sheets | Description vs appearance · state · variables (types, visibility, who may change them) · thoughts and tags |
 | Modes | Advanced mode · the POV filter · prompt viewer |
-| Story setup | Scenario variables and templates · the player character · premise, tone, verbosity · style and rules |
+| Story setup | Scenario variables and templates · the player character · premise, tone, verbosity · style and rules · secret notes |
 | Settings | Providers (DeepSeek, OpenRouter) · tiers and roles · free-model request limits · cache stats |
 
 Rules:
